@@ -15,17 +15,13 @@ class FacturadorSyncService
 
     public function sincronizar(string $fechaInicio, string $fechaFin): array
     {
-        $resumen = ['consultados' => 0, 'actualizados' => 0, 'cdr_descargados' => 0, 'errores' => []];
-        // La sincronización consulta el buzón del emisor configurado actualmente.
-        // Los comprobantes antiguos pueden conservar un facturador histórico con
-        // credenciales vencidas, aunque el emisor activo ya tenga las correctas.
-        $facturadorActivo = Facturador::where('activo', true)->latest()->first();
-        $usarEmisorActivo = $facturadorActivo !== null;
-        $facturadores = $facturadorActivo
-            ? collect([$facturadorActivo])
-            : Facturador::query()
-                ->whereHas('comprobantes', fn ($query) => $query->whereBetween('fecha_emision', [$fechaInicio, $fechaFin]))
-                ->get();
+        $resumen = ['consultados' => 0, 'actualizados' => 0, 'cdr_descargados' => 0, 'estados' => [], 'sin_coincidencia' => [], 'errores' => []];
+        // Cada comprobante se debe consultar con las credenciales del facturador
+        // que lo emitió. Consultar únicamente el emisor activo deja fuera estados
+        // y CDR de comprobantes emitidos con configuraciones anteriores.
+        $facturadores = Facturador::query()
+            ->whereHas('comprobantes')
+            ->get();
 
         foreach ($facturadores as $facturador) {
             $respuesta = $this->sunatClient->descargarComprobantes($facturador, $fechaInicio, $fechaFin);
@@ -48,12 +44,16 @@ class FacturadorSyncService
                 continue;
             }
 
-            $localesQuery = Comprobante::with('detalles')
-                ->whereBetween('fecha_emision', [$fechaInicio, $fechaFin]);
-            if (!$usarEmisorActivo) {
-                $localesQuery->where('facturador_id', $facturador->id);
-            }
-            $locales = $localesQuery->get();
+            $locales = Comprobante::with('detalles')
+                ->where('facturador_id', $facturador->id)
+                // Las fechas de consulta son fechas de envío del facturador y no
+                // necesariamente coinciden con la fecha de emisión local.
+                ->where(function ($query) use ($fechaInicio, $fechaFin) {
+                    $query->whereBetween('fecha_emision', [$fechaInicio, $fechaFin])
+                        ->orWhereBetween('fecha_envio', [Carbon::parse($fechaInicio)->startOfDay(), Carbon::parse($fechaFin)->endOfDay()])
+                        ->orWhereIn('estado', ['E', 'R']);
+                })
+                ->get();
 
             foreach ($items as $item) {
                 $item = is_object($item) ? (array) $item : $item;
@@ -63,12 +63,23 @@ class FacturadorSyncService
                 $resumen['consultados']++;
                 $comprobante = $this->buscarComprobante($locales, $item);
                 if (!$comprobante) {
+                    $resumen['sin_coincidencia'][] = [
+                        'facturador' => $facturador->nombre_comercial ?: $facturador->razon_social,
+                        'id_solicitud' => $item['id_solicitud'] ?? null,
+                        'nombre_solicitud' => $item['nombre_solicitud'] ?? null,
+                        'tipo_documento' => $item['tipo_documento'] ?? null,
+                    ];
                     continue;
                 }
 
-                $estadoProveedor = strtoupper((string) ($item['estado_solicitud'] ?? ''));
+                $estadoProveedor = strtoupper((string) ($item['estado_solicitud'] ?? $item['estado'] ?? ''));
                 $estadoLocal = $this->mapearEstado($estadoProveedor, $comprobante->tipo_documento);
                 if (!$estadoLocal) {
+                    $resumen['errores'][] = [
+                        'facturador' => $facturador->nombre_comercial ?: $facturador->razon_social,
+                        'mensaje' => 'Estado de facturador no reconocido: ' . ($estadoProveedor ?: '(vacío)'),
+                        'comprobante' => $comprobante->serie . '-' . $comprobante->correlativo,
+                    ];
                     continue;
                 }
 
@@ -83,6 +94,11 @@ class FacturadorSyncService
                     'fecha_respuesta' => $fechaRespuesta ?? $comprobante->fecha_respuesta,
                     'error_code' => $item['error_code'] ?? null,
                     'error_text' => $item['error_text'] ?? null,
+                    'sunat_response' => array_merge($comprobante->sunat_response ?? [], [
+                        'sync_facturador' => $item,
+                        'estado_solicitud' => $estadoProveedor,
+                        'sincronizado_en' => now()->toIso8601String(),
+                    ]),
                 ];
 
                 if (in_array($estadoProveedor, ['C', 'I'], true) && $idSolicitud) {
@@ -98,7 +114,7 @@ class FacturadorSyncService
                         );
                         Storage::disk('local')->put($path, $zipBinary);
                         $actualizacion['zip_path'] = $path;
-                        $actualizacion['sunat_response'] = array_merge($comprobante->sunat_response ?? [], [
+                        $actualizacion['sunat_response'] = array_merge($actualizacion['sunat_response'], [
                             'fileZIPBASE64' => $zipBase64,
                             'sync_facturador' => [
                                 'estado_solicitud' => $estadoProveedor,
@@ -111,6 +127,7 @@ class FacturadorSyncService
 
                 $comprobante->update($actualizacion);
                 $resumen['actualizados']++;
+                $resumen['estados'][$estadoLocal] = ($resumen['estados'][$estadoLocal] ?? 0) + 1;
             }
         }
 
@@ -147,9 +164,12 @@ class FacturadorSyncService
 
         $tipo = strtoupper((string) ($item['tipo_documento'] ?? ''));
         $referenciaDocumento = $documento['numerofactura'] ?? $documento['numeroboleta'] ?? $referencia;
-        if (preg_match('/([A-Z0-9]{4})-(\d{1,8})/i', (string) $referenciaDocumento, $parts)) {
+        if (preg_match('/([A-Z0-9]{3,4})-(\d{1,8})/i', (string) $referenciaDocumento, $parts)) {
             $serie = strtoupper($parts[1]);
             $correlativo = (int) $parts[2];
+            if (preg_match('/^\d{3}$/', $serie)) {
+                $serie = ($tipo === 'B' || isset($data['serieboleta']) ? 'B' : 'F') . $serie;
+            }
         } else {
             $serieRaw = (string) ($data['serie'] ?? $data['seriefactura'] ?? $data['serieboleta'] ?? '');
             $serie = strtoupper($serieRaw);
@@ -171,9 +191,12 @@ class FacturadorSyncService
     private function mapearEstado(string $estado, string $tipoDocumento): ?string
     {
         return match ($estado) {
-            'C' => $tipoDocumento === 'F' ? 'M' : 'T',
-            'I' => $tipoDocumento === 'F' ? 'I' : 'V',
-            'T', 'E' => 'R',
+            // Estados equivalentes a SolicitudController::sync de HotelHUB.
+            'C' => $tipoDocumento === 'B' ? 'M' : 'T',
+            'I' => $tipoDocumento === 'B' ? 'V' : 'I',
+            'T' => 'T',
+            'E' => 'R',
+            'B' => 'R',
             default => null,
         };
     }
