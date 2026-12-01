@@ -18,6 +18,7 @@ class ProductoResource extends JsonResource
                 'id' => $modulo->id,
                 'nombre' => $modulo->nombre,
                 'descripcion_contrato' => $modulo->descripcion_contrato,
+                'descripcion_comprobante' => $modulo->descripcion_comprobante,
                 'precio_unitario' => $modulo->precio_unitario,
                 'precio_mensual' => $modulo->precio_mensual,
                 'precio_anual' => $modulo->precio_anual,

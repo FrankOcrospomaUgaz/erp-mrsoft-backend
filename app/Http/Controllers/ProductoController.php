@@ -211,6 +211,7 @@ class ProductoController extends Controller
             'modulos' => 'nullable|array',
             'modulos.*.nombre' => 'required|string|max:255',
             'modulos.*.descripcion_contrato' => 'nullable|string',
+            'modulos.*.descripcion_comprobante' => 'nullable|string|max:250',
             'modulos.*.precio_mensual' => 'required|numeric|min:0',
             'modulos.*.precio_anual' => 'required|numeric|min:0',
         ];
@@ -234,6 +235,7 @@ class ProductoController extends Controller
         return [
             'nombre' => $modulo['nombre'] ?? '',
             'descripcion_contrato' => $modulo['descripcion_contrato'] ?? null,
+            'descripcion_comprobante' => $modulo['descripcion_comprobante'] ?? null,
             'precio_unitario' => $modulo['precio_unitario'] ?? $modulo['precio_mensual'] ?? 0,
             'precio_mensual' => $modulo['precio_mensual'] ?? 0,
             'precio_anual' => $modulo['precio_anual'] ?? 0,

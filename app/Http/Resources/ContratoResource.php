@@ -77,6 +77,8 @@ class ContratoResource extends JsonResource
                         'modulo' => $modulo ? [
                             'id'              => $modulo->id,
                             'nombre'          => $modulo->nombre ?? null,
+                            'descripcion_contrato' => $modulo->descripcion_contrato,
+                            'descripcion_comprobante' => $modulo->descripcion_comprobante,
                             'precio_unitario' => $modulo->precio_unitario ?? null,
                             'producto_id'     => $modulo->producto_id ?? null,
                         ] : null,

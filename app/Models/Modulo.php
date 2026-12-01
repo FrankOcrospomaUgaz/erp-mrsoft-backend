@@ -43,6 +43,7 @@ class Modulo extends Model
 	protected $fillable = [
 		'nombre',
 		'descripcion_contrato',
+		'descripcion_comprobante',
 		'precio_unitario',
 		'precio_mensual',
 		'precio_anual',

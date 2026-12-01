@@ -385,26 +385,34 @@ class CuotaController extends Controller
 
                 $descripcionesSolicitadas = collect($request->input('detalles', []))
                     ->keyBy(fn (array $detalle) => (int) ($detalle['contrato_producto_modulo_id'] ?? 0));
-                $periodo = Carbon::parse($cuotaBloqueada->fecha_vencimiento)
-                    ->locale('es')
-                    ->translatedFormat('F Y');
+                $fechaPeriodo = Carbon::parse($cuotaBloqueada->fecha_vencimiento)->locale('es');
+                $nombreMes = mb_strtoupper($fechaPeriodo->translatedFormat('F'), 'UTF-8');
+                $anio = $fechaPeriodo->format('Y');
+                $periodo = $nombreMes . ' ' . $anio;
                 $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
 
                 $detallesFactura = $contrato->contratoProductoModulos
                     ->filter(fn ($item) => (float) $item->precio > 0)
-                    ->map(function ($item) use ($descripcionesSolicitadas, $periodo, $periodicidad) {
+                    ->map(function ($item) use ($descripcionesSolicitadas, $periodo, $periodicidad, $nombreMes, $anio) {
                         $nombreModulo = $item->modulo?->nombre
                             ?: $item->producto?->nombre
                             ?: 'MÓDULO ' . $item->modulo_id;
-                        $descripcionPredeterminada = sprintf(
+                        $descripcionPorDefecto = sprintf(
                             'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
                             $periodicidad,
                             mb_strtoupper($periodo, 'UTF-8'),
                             mb_strtoupper($nombreModulo, 'UTF-8')
                         );
+                        $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
+                            ?: $descripcionPorDefecto;
                         $detalleSolicitado = $descripcionesSolicitadas->get((int) $item->id, []);
                         $descripcion = trim((string) ($detalleSolicitado['descripcion'] ?? ''))
-                            ?: $descripcionPredeterminada;
+                            ?: $plantilla;
+                        $descripcion = str_ireplace(
+                            ['{MES}', '{AÑO}', '{ANIO}'],
+                            [$nombreMes, $anio, $anio],
+                            $descripcion
+                        );
 
                         return [
                             'producto_id' => $item->producto_id,
