@@ -41,7 +41,7 @@ class ComprobanteController extends Controller
         $perPage = (int) $request->get('per_page', 10);
         $clienteIds = $this->accessibleClienteIds($request);
 
-        $query = Comprobante::with(['cliente.contactos_clientes', 'detalles', 'facturador'])
+        $query = Comprobante::with(['cliente.contactos_clientes', 'detalles', 'facturador', 'reemplazo'])
             ->latest()
             ->when($clienteIds, fn ($query) => $query->where(function ($scope) use ($clienteIds) {
                 $scope->whereIn('cliente_id', $clienteIds)
@@ -84,7 +84,7 @@ class ComprobanteController extends Controller
 
     public function show(Request $request, $id)
     {
-        $comprobante = Comprobante::with(['cliente.contactos_clientes', 'detalles', 'facturador'])->find($id);
+        $comprobante = Comprobante::with(['cliente.contactos_clientes', 'detalles', 'facturador', 'reemplazo'])->find($id);
 
         if (!$comprobante) {
             return response()->json(['status' => 404, 'message' => 'Comprobante no encontrado'], 404);

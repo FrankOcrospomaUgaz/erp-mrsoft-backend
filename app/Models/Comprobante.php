@@ -20,6 +20,7 @@ class Comprobante extends Model
         'receptor_direccion',
         'contrato_id',
         'cuota_id',
+        'comprobante_origen_id',
         'facturador_id',
         'tipo_documento',
         'serie',
@@ -102,6 +103,11 @@ class Comprobante extends Model
     public function cuota()
     {
         return $this->belongsTo(Cuota::class);
+    }
+
+    public function reemplazo()
+    {
+        return $this->hasOne(self::class, 'comprobante_origen_id');
     }
 
     public function facturador()

@@ -18,6 +18,8 @@ class ComprobanteResource extends JsonResource
             'cliente' => $this->whenLoaded('cliente', fn () => new ClienteResource($this->cliente)),
             'contrato_id' => $this->contrato_id,
             'cuota_id' => $this->cuota_id,
+            'comprobante_origen_id' => $this->comprobante_origen_id,
+            'reemplazado' => $this->whenLoaded('reemplazo', fn () => $this->reemplazo !== null),
             'facturador_id' => $this->facturador_id,
             'tipo_documento' => $this->tipo_documento,
             'serie' => $this->serie,

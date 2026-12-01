@@ -89,6 +89,7 @@ class ComprobanteService
                 'receptor_nombre' => $original->receptor_nombre,
                 'receptor_direccion' => $original->receptor_direccion,
                 'contrato_id' => $original->contrato_id,
+                'comprobante_origen_id' => $original->id,
                 'facturador_id' => $facturador->id,
                 'tipo_documento' => $original->tipo_documento,
                 'serie' => $original->serie,
