@@ -156,8 +156,8 @@ class ComprobanteController extends Controller
         try {
             $nuevo = DB::transaction(function () use ($id) {
                 $original = Comprobante::lockForUpdate()->findOrFail($id);
-                if (!in_array($original->estado, ['R', 'I', 'V'], true)) {
-                    abort(422, 'Solo se puede crear una nueva factura desde un comprobante enviado o rechazado.');
+                if (!in_array($original->estado, ['R', 'I', 'V', 'X'], true)) {
+                    abort(422, 'Solo se puede crear una nueva factura desde un comprobante enviado, rechazado o con error.');
                 }
 
                 $cuotaId = $original->cuota_id;
@@ -294,8 +294,8 @@ class ComprobanteController extends Controller
                 $comprobante = Comprobante::lockForUpdate()->findOrFail($id);
                 $cuota = Cuota::with('contrato')->lockForUpdate()->findOrFail($validated['cuota_id']);
 
-                if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V'], true)) {
-                    abort(422, 'Solo se pueden asignar comprobantes enviados, rechazados o aceptados por SUNAT.');
+                if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V', 'X'], true)) {
+                    abort(422, 'Solo se pueden asignar comprobantes enviados, rechazados, con error o aceptados por SUNAT.');
                 }
                 if (!in_array($cuota->situacion, ['pendiente', 'vencido'], true)) {
                     abort(422, 'Solo se pueden usar cuentas por cobrar pendientes o vencidas.');
@@ -336,7 +336,7 @@ class ComprobanteController extends Controller
         }
 
         $comprobante = Comprobante::findOrFail($id);
-        if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V'], true)) {
+        if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V', 'X'], true)) {
             return response()->json(['status' => 422, 'message' => 'El comprobante no está disponible para asignar a una cuenta por cobrar.'], 422);
         }
 
