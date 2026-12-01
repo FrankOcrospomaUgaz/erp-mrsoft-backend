@@ -8,6 +8,7 @@ use App\Models\Cuota;
 use App\Models\Cliente;
 use App\Models\Facturador;
 use App\Services\Facturacion\ComprobanteService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
@@ -346,11 +347,19 @@ class CuotaController extends Controller
 
         $request->validate([
             'descripcion' => ['nullable', 'string', 'max:255'],
+            'serie' => ['nullable', 'string', 'size:4', 'regex:/^F\d{3}$/i'],
+            'detalles' => ['nullable', 'array'],
+            'detalles.*.contrato_producto_modulo_id' => ['required', 'integer'],
+            'detalles.*.descripcion' => ['nullable', 'string', 'max:250'],
         ]);
 
         try {
             $resultado = DB::transaction(function () use ($request, $cuota, $service) {
-                $cuotaBloqueada = Cuota::with('contrato.cliente')
+                $cuotaBloqueada = Cuota::with([
+                    'contrato.cliente',
+                    'contrato.contratoProductoModulos.producto',
+                    'contrato.contratoProductoModulos.modulo',
+                ])
                     ->lockForUpdate()
                     ->findOrFail($cuota->id);
 
@@ -370,9 +379,54 @@ class CuotaController extends Controller
                 );
                 $descripcion = trim((string) $request->input('descripcion', '')) ?: $descripcionPredeterminada;
 
-                $serie = strtoupper($request->get('serie', 'F010'));
-                $correlativoSolicitado = $request->filled('correlativo') ? (int) $request->get('correlativo') : null;
+                $serie = strtoupper($request->input('serie') ?: 'F010');
                 $fechaEmision = $request->get('fecha_emision') ?: null;
+
+                $descripcionesSolicitadas = collect($request->input('detalles', []))
+                    ->keyBy(fn (array $detalle) => (int) ($detalle['contrato_producto_modulo_id'] ?? 0));
+                $periodo = Carbon::parse($cuotaBloqueada->fecha_vencimiento)
+                    ->locale('es')
+                    ->translatedFormat('F Y');
+                $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
+
+                $detallesFactura = $contrato->contratoProductoModulos
+                    ->filter(fn ($item) => (float) $item->precio > 0)
+                    ->map(function ($item) use ($descripcionesSolicitadas, $periodo, $periodicidad) {
+                        $nombreModulo = $item->modulo?->nombre
+                            ?: $item->producto?->nombre
+                            ?: 'MÓDULO ' . $item->modulo_id;
+                        $descripcionPredeterminada = sprintf(
+                            'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
+                            $periodicidad,
+                            mb_strtoupper($periodo, 'UTF-8'),
+                            mb_strtoupper($nombreModulo, 'UTF-8')
+                        );
+                        $detalleSolicitado = $descripcionesSolicitadas->get((int) $item->id, []);
+                        $descripcion = trim((string) ($detalleSolicitado['descripcion'] ?? ''))
+                            ?: $descripcionPredeterminada;
+
+                        return [
+                            'producto_id' => $item->producto_id,
+                            'modulo_id' => $item->modulo_id,
+                            'descripcion' => $descripcion,
+                            'cantidad' => 1,
+                            'precio_unitario' => (float) $item->precio,
+                            'tipo_igv' => '10',
+                            'unidad' => 'NIU',
+                        ];
+                    })
+                    ->values()
+                    ->all();
+
+                if (empty($detallesFactura)) {
+                    $detallesFactura = [[
+                        'descripcion' => $descripcion,
+                        'cantidad' => 1,
+                        'precio_unitario' => (float) $cuotaBloqueada->monto,
+                        'tipo_igv' => '10',
+                        'unidad' => 'NIU',
+                    ]];
+                }
 
                 $comprobante = $service->crear([
                     'cliente_id' => $contrato->cliente_id,
@@ -380,17 +434,12 @@ class CuotaController extends Controller
                     'cuota_id' => $cuotaBloqueada->id,
                     'tipo_documento' => 'F',
                     'serie' => $serie,
-                    'correlativo' => $correlativoSolicitado,
+                    // Recalcular en backend usando el último comprobante de esta serie.
+                    'correlativo' => null,
                     'moneda' => 'PEN',
                     'forma_pago' => 'D',
                     'fecha_emision' => $fechaEmision,
-                    'detalles' => [[
-                        'descripcion' => $descripcion,
-                        'cantidad' => 1,
-                        'precio_unitario' => (float) $cuotaBloqueada->monto,
-                        'tipo_igv' => '10',
-                        'unidad' => 'NIU',
-                    ]],
+                    'detalles' => $detallesFactura,
                 ], false);
 
                 return ['existente' => false, 'comprobante' => $comprobante];
