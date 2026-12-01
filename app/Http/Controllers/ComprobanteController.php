@@ -395,7 +395,9 @@ class ComprobanteController extends Controller
         }
 
         $fechas = $validator->validated();
-        $fechaInicio = $fechas['fecha_inicio'] ?? $ahora->copy()->startOfMonth()->toDateString();
+        // Incluir comprobantes emitidos en días anteriores (por ejemplo, ayer
+        // cuando la sincronización se ejecuta el primer día del mes).
+        $fechaInicio = $fechas['fecha_inicio'] ?? $ahora->copy()->subDays(30)->toDateString();
         $fechaFin = $fechas['fecha_fin'] ?? $ahora->toDateString();
         if (Carbon::parse($fechaFin)->lt(Carbon::parse($fechaInicio))) {
             return response()->json(['status' => 422, 'message' => 'La fecha final debe ser igual o posterior a la fecha inicial.'], 422);
@@ -405,6 +407,7 @@ class ComprobanteController extends Controller
         return response()->json([
             'status' => 200,
             'message' => 'Sincronización con el facturador completada.',
+            'periodo' => ['fecha_inicio' => $fechaInicio, 'fecha_fin' => $fechaFin],
             'data' => $resultado,
         ]);
     }
