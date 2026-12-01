@@ -74,6 +74,57 @@ class ComprobanteService
         });
     }
 
+    public function crearNuevaDesdeComprobante(Comprobante $original): Comprobante
+    {
+        return DB::transaction(function () use ($original) {
+            $original = Comprobante::with(['cliente.parent_cliente.parent_cliente', 'cliente.contactos_clientes', 'detalles'])
+                ->lockForUpdate()
+                ->findOrFail($original->id);
+            $facturador = $this->resolveFacturador(null);
+            $ahoraFiscal = Carbon::now(config('facturacion.timezone', 'America/Lima'));
+
+            $nuevo = Comprobante::create([
+                'cliente_id' => $original->cliente_id,
+                'receptor_documento' => $original->receptor_documento,
+                'receptor_nombre' => $original->receptor_nombre,
+                'receptor_direccion' => $original->receptor_direccion,
+                'contrato_id' => $original->contrato_id,
+                'facturador_id' => $facturador->id,
+                'tipo_documento' => $original->tipo_documento,
+                'serie' => $original->serie,
+                'correlativo' => $this->siguienteCorrelativo($original->serie),
+                'moneda' => $original->moneda,
+                'forma_pago' => 'C',
+                'fecha_emision' => $original->fecha_emision,
+                'hora_emision' => $ahoraFiscal->format('H:i:s'),
+                'subtotal' => $original->subtotal,
+                'igv' => $original->igv,
+                'total' => $original->total,
+                'estado' => 'E',
+            ]);
+
+            foreach ($original->detalles as $detalle) {
+                $nuevo->detalles()->create([
+                    'producto_id' => $detalle->producto_id,
+                    'modulo_id' => $detalle->modulo_id,
+                    'descripcion' => $detalle->descripcion,
+                    'cantidad' => $detalle->cantidad,
+                    'precio_unitario' => $detalle->precio_unitario,
+                    'subtotal' => $detalle->subtotal,
+                    'igv' => $detalle->igv,
+                    'total' => $detalle->total,
+                    'tipo_igv' => $detalle->tipo_igv,
+                    'unidad' => $detalle->unidad,
+                ]);
+            }
+
+            $nuevo->load(['cliente.contactos_clientes', 'detalles']);
+            $nuevo->update(['payload' => $this->armarPayload($nuevo, $facturador)]);
+
+            return $nuevo->fresh(['cliente.contactos_clientes', 'detalles', 'facturador']);
+        });
+    }
+
     public function emitir(Comprobante $comprobante): Comprobante
     {
         return DB::transaction(function () use ($comprobante) {

@@ -76,6 +76,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('comprobantes/{id}/asignar-cuenta-por-cobrar', [App\Http\Controllers\ComprobanteController::class, 'asignarCuentaPorCobrar']);
         Route::post('comprobantes/{id}/enviar-whatsapp', [App\Http\Controllers\ComprobanteController::class, 'enviarWhatsApp']);
         Route::post('comprobantes/{id}/emitir', [App\Http\Controllers\ComprobanteController::class, 'emitir']);
+        Route::post('comprobantes/{id}/nueva-factura-correlativo', [App\Http\Controllers\ComprobanteController::class, 'crearNuevaFacturaConNuevoCorrelativo']);
         Route::apiResource('comprobantes', App\Http\Controllers\ComprobanteController::class)->only(['store', 'update', 'destroy']);
         Route::get('facturadores/activo', [App\Http\Controllers\FacturadorController::class, 'activo']);
         Route::match(['post', 'put'], 'facturadores/activo', [App\Http\Controllers\FacturadorController::class, 'guardarActivo']);

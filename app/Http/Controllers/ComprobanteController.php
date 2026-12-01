@@ -143,6 +143,78 @@ class ComprobanteController extends Controller
         ], $status);
     }
 
+    public function crearNuevaFacturaConNuevoCorrelativo(Request $request, $id)
+    {
+        if ($request->user()?->cliente_id) {
+            return response()->json(['status' => 403, 'message' => 'No autorizado'], 403);
+        }
+
+        if (!Comprobante::find($id)) {
+            return response()->json(['status' => 404, 'message' => 'Comprobante no encontrado'], 404);
+        }
+
+        try {
+            $nuevo = DB::transaction(function () use ($id) {
+                $original = Comprobante::lockForUpdate()->findOrFail($id);
+                if (!in_array($original->estado, ['R', 'I', 'V'], true)) {
+                    abort(422, 'Solo se puede crear una nueva factura desde un comprobante enviado o rechazado.');
+                }
+
+                $cuotaId = $original->cuota_id;
+                if ($cuotaId) {
+                    $cuota = Cuota::lockForUpdate()->findOrFail($cuotaId);
+                } elseif ($original->contrato_id) {
+                    // Si el comprobante aún no tenía cuota, vincularla solo cuando
+                    // haya una única cuota pendiente del contrato por el mismo total.
+                    $coincidencias = Cuota::query()
+                        ->where('contrato_id', $original->contrato_id)
+                        ->whereIn('situacion', ['pendiente', 'vencido'])
+                        ->whereDoesntHave('comprobante')
+                        ->whereRaw('ABS(cuotas.monto - ?) < 0.01', [$original->total])
+                        ->whereRaw("cuotas.monto > COALESCE((SELECT SUM(pagos_cuota.monto_pagado) FROM pagos_cuota WHERE pagos_cuota.cuota_id = cuotas.id AND pagos_cuota.deleted_at IS NULL AND pagos_cuota.estado_revision = ?), 0)", ['aprobado'])
+                        ->lockForUpdate()
+                        ->get();
+                    $cuota = $coincidencias->count() === 1 ? $coincidencias->first() : null;
+                    $cuotaId = $cuota?->id;
+                }
+
+                if (!$cuotaId) {
+                    abort(422, 'No se encontró una cuenta por cobrar única para asignar a la nueva factura. Asigna primero la cuenta correcta al comprobante original.');
+                }
+
+                $nuevo = $this->service->crearNuevaDesdeComprobante($original);
+                if ($cuotaId) {
+                    // cuota_id es único; mover el vínculo conserva la cuenta por
+                    // cobrar y la asigna a la factura nueva.
+                    $original->update(['cuota_id' => null]);
+                    $nuevo->update([
+                        'cuota_id' => $cuotaId,
+                        'contrato_id' => $cuota->contrato_id,
+                    ]);
+                    $nuevo->refresh();
+                }
+
+                return $nuevo;
+            });
+
+            $emitido = $this->service->emitir($nuevo);
+            $mensaje = $emitido->estado === 'X'
+                ? 'Se creó la nueva factura ' . $emitido->serie . '-' . str_pad((string) $emitido->correlativo, 8, '0', STR_PAD_LEFT) . ', pero SUNAT/facturador la rechazó: ' . $emitido->error_text
+                : 'Nueva factura ' . $emitido->serie . '-' . str_pad((string) $emitido->correlativo, 8, '0', STR_PAD_LEFT) . ' creada y enviada al contado.';
+
+            return response()->json([
+                'status' => 201,
+                'message' => $mensaje,
+                'cuenta_por_cobrar_asignada' => $emitido->cuota_id !== null,
+                'data' => new ComprobanteResource($emitido->load(['cliente', 'detalles', 'facturador'])),
+            ], 201);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return response()->json(['status' => $e->getStatusCode(), 'message' => $e->getMessage()], $e->getStatusCode());
+        } catch (\Throwable $e) {
+            return response()->json(['status' => 500, 'message' => 'No se pudo crear la nueva factura: ' . $e->getMessage()], 500);
+        }
+    }
+
     public function update(Request $request, $id)
     {
         if ($request->user()?->cliente_id) {
@@ -222,8 +294,8 @@ class ComprobanteController extends Controller
                 $comprobante = Comprobante::lockForUpdate()->findOrFail($id);
                 $cuota = Cuota::with('contrato')->lockForUpdate()->findOrFail($validated['cuota_id']);
 
-                if (!in_array($comprobante->estado, ['M', 'T'], true)) {
-                    abort(422, 'Solo se pueden asignar facturas aceptadas por SUNAT.');
+                if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V'], true)) {
+                    abort(422, 'Solo se pueden asignar comprobantes enviados, rechazados o aceptados por SUNAT.');
                 }
                 if (!in_array($cuota->situacion, ['pendiente', 'vencido'], true)) {
                     abort(422, 'Solo se pueden usar cuentas por cobrar pendientes o vencidas.');
@@ -264,8 +336,8 @@ class ComprobanteController extends Controller
         }
 
         $comprobante = Comprobante::findOrFail($id);
-        if (!in_array($comprobante->estado, ['M', 'T'], true)) {
-            return response()->json(['status' => 422, 'message' => 'La factura no está disponible para asignar a una cuenta por cobrar.'], 422);
+        if (!in_array($comprobante->estado, ['M', 'T', 'R', 'I', 'V'], true)) {
+            return response()->json(['status' => 422, 'message' => 'El comprobante no está disponible para asignar a una cuenta por cobrar.'], 422);
         }
 
         $search = trim((string) $request->input('search', ''));
