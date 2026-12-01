@@ -60,6 +60,9 @@ class ContratoResource extends JsonResource
                 return $this->contratoProductoModulos->map(function ($cpm) {
                     $producto = $cpm->producto;
                     $modulo = $cpm->modulo;
+                    $moduloActual = $producto && $modulo && $producto->relationLoaded('modulos')
+                        ? $producto->modulos->first(fn ($actual) => mb_strtolower(trim($actual->nombre)) === mb_strtolower(trim($modulo->nombre)))
+                        : null;
 
                     return [
                         'id'          => $cpm->id,
@@ -78,7 +81,7 @@ class ContratoResource extends JsonResource
                             'id'              => $modulo->id,
                             'nombre'          => $modulo->nombre ?? null,
                             'descripcion_contrato' => $modulo->descripcion_contrato,
-                            'descripcion_comprobante' => $modulo->descripcion_comprobante,
+                            'descripcion_comprobante' => $modulo->descripcion_comprobante ?: $moduloActual?->descripcion_comprobante,
                             'precio_unitario' => $modulo->precio_unitario ?? null,
                             'producto_id'     => $modulo->producto_id ?? null,
                         ] : null,

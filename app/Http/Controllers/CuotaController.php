@@ -25,6 +25,7 @@ class CuotaController extends Controller
         $query = Cuota::with([
             'contrato.cliente.parent_cliente.parent_cliente',
             'contrato.contratoProductoModulos.producto',
+            'contrato.contratoProductoModulos.producto.modulos',
             'contrato.contratoProductoModulos.modulo',
             'pagos_cuota',
             'comprobante.cliente.contactos_clientes',
@@ -123,6 +124,7 @@ class CuotaController extends Controller
         $cuota->load([
             'contrato.cliente.parent_cliente.parent_cliente',
             'contrato.contratoProductoModulos.producto',
+            'contrato.contratoProductoModulos.producto.modulos',
             'contrato.contratoProductoModulos.modulo',
             'pagos_cuota',
             'comprobante.cliente.contactos_clientes',
@@ -357,6 +359,7 @@ class CuotaController extends Controller
                 $cuotaBloqueada = Cuota::with([
                     'contrato.cliente',
                     'contrato.contratoProductoModulos.producto',
+                    'contrato.contratoProductoModulos.producto.modulos',
                     'contrato.contratoProductoModulos.modulo',
                 ])
                     ->lockForUpdate()
@@ -395,6 +398,9 @@ class CuotaController extends Controller
                         $nombreModulo = $item->modulo?->nombre
                             ?: $item->producto?->nombre
                             ?: 'MÓDULO ' . $item->modulo_id;
+                        $moduloActual = $item->producto?->modulos?->first(
+                            fn ($modulo) => mb_strtolower(trim($modulo->nombre)) === mb_strtolower(trim((string) $item->modulo?->nombre))
+                        );
                         $descripcionPorDefecto = sprintf(
                             'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
                             $periodicidad,
@@ -402,6 +408,7 @@ class CuotaController extends Controller
                             mb_strtoupper($nombreModulo, 'UTF-8')
                         );
                         $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
+                            ?: trim((string) ($moduloActual?->descripcion_comprobante ?? ''))
                             ?: $descripcionPorDefecto;
                         $detalleSolicitado = $descripcionesSolicitadas->get((int) $item->id, []);
                         $descripcion = trim((string) ($detalleSolicitado['descripcion'] ?? ''))

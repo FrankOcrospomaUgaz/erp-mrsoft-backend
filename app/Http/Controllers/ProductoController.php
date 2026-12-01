@@ -9,6 +9,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class ProductoController extends Controller
 {
@@ -138,7 +139,7 @@ class ProductoController extends Controller
             ], 404);
         }
 
-        $validator = Validator::make($request->all(), $this->productRules(), $this->productMessages());
+        $validator = Validator::make($request->all(), $this->productRules($producto->id), $this->productMessages());
 
         if ($validator->fails()) {
             return response()->json([
@@ -158,10 +159,24 @@ class ProductoController extends Controller
                 'logo' => $request->input('logo'),
             ]);
 
-            $producto->modulos()->delete();
+            $modulosActuales = $producto->modulos()->get()->keyBy('id');
+            $modulosConservados = [];
             foreach ($request->input('modulos', []) as $modulo) {
-                $producto->modulos()->create($this->mapModuloPayload($modulo));
+                $moduloId = (int) ($modulo['id'] ?? 0);
+                if ($moduloId > 0) {
+                    $moduloExistente = $modulosActuales->get($moduloId);
+                    $moduloExistente->update($this->mapModuloPayload($modulo));
+                } else {
+                    $moduloExistente = $producto->modulos()->create($this->mapModuloPayload($modulo));
+                }
+                $modulosConservados[] = $moduloExistente->id;
             }
+
+            $modulosParaEliminar = $producto->modulos();
+            if ($modulosConservados !== []) {
+                $modulosParaEliminar->whereNotIn('id', $modulosConservados);
+            }
+            $modulosParaEliminar->delete();
 
             DB::commit();
 
@@ -200,7 +215,7 @@ class ProductoController extends Controller
         ], 200);
     }
 
-    private function productRules(): array
+    private function productRules(?int $productoId = null): array
     {
         return [
             'nombre' => 'required|string|max:255',
@@ -209,6 +224,9 @@ class ProductoController extends Controller
             'color' => 'nullable|string|max:50',
             'logo' => 'nullable|string',
             'modulos' => 'nullable|array',
+            'modulos.*.id' => $productoId === null
+                ? 'nullable|integer'
+                : ['nullable', 'integer', Rule::exists('modulos', 'id')->where(fn ($query) => $query->where('producto_id', $productoId))],
             'modulos.*.nombre' => 'required|string|max:255',
             'modulos.*.descripcion_contrato' => 'nullable|string',
             'modulos.*.descripcion_comprobante' => 'nullable|string|max:250',
