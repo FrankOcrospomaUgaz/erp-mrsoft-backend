@@ -33,7 +33,7 @@ class ComprobanteService
             $detalles = $this->normalizarDetalles($data['detalles'] ?? []);
             $this->validarCliente($cliente, $tipoDocumento, $data['receptor_documento'] ?? null);
 
-            $correlativo = $data['correlativo'] ?? $this->siguienteCorrelativo($tipoDocumento, $serie);
+            $correlativo = $data['correlativo'] ?? $this->siguienteCorrelativo($serie);
             $totales = $this->calcularTotales($detalles, (float) $facturador->porcentaje_igv);
             $ahoraFiscal = Carbon::now(config('facturacion.timezone', 'America/Lima'));
             $fecha = $data['fecha_emision'] ?? $ahoraFiscal->toDateString();
@@ -264,10 +264,9 @@ class ComprobanteService
         ]);
     }
 
-    private function siguienteCorrelativo(string $tipoDocumento, string $serie): int
+    private function siguienteCorrelativo(string $serie): int
     {
         $ultimo = Comprobante::withTrashed()
-            ->where('tipo_documento', $tipoDocumento)
             ->where('serie', $serie)
             ->lockForUpdate()
             ->orderByDesc('correlativo')
