@@ -180,7 +180,9 @@ class ComprobanteService
             $aceptado = (bool) ($respuesta['ok'] ?? false);
 
             $comprobante->update([
-                'estado' => $aceptado ? ($comprobante->tipo_documento === 'F' ? 'M' : 'T') : 'X',
+                // La aceptación inicial del facturador solo confirma recepción/envío.
+                // La confirmación final de SUNAT llega después por sincronización.
+                'estado' => $aceptado ? 'R' : 'X',
                 'sunat_response' => $respuesta,
                 'solicitud_facturador_id' => $respuesta['id_solicitud'] ?? null,
                 'nombre_documento' => $respuesta['nombre_documento'] ?? null,

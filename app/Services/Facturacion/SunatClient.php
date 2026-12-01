@@ -194,7 +194,7 @@ class SunatClient
         if ($ok) {
             $mensaje = ($mensajeRaw && !str_starts_with((string) $mensajeRaw, 'eyJ'))
                 ? (string) $mensajeRaw
-                : 'Comprobante emitido y aceptado correctamente por SUNAT/Facturador.';
+                : 'Respuesta recibida correctamente por el facturador. El estado final de SUNAT está pendiente de confirmación.';
         } else {
             $partes = [];
             if ($mensajeRaw && !str_starts_with((string) $mensajeRaw, 'eyJ')) {

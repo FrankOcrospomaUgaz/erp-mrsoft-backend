@@ -138,7 +138,7 @@ class ComprobanteController extends Controller
             'status' => $status,
             'message' => $emitido->estado === 'X'
                 ? 'El facturador rechazo el comprobante: ' . $emitido->error_text
-                : 'Comprobante emitido correctamente',
+                : 'Comprobante enviado al facturador correctamente. Pendiente de confirmación de SUNAT.',
             'data' => new ComprobanteResource($emitido),
         ], $status);
     }
