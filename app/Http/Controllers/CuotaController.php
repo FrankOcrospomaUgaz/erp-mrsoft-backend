@@ -301,7 +301,8 @@ class CuotaController extends Controller
         $tipoDocumento = $request->get('tipo_documento', 'F');
         $serie = strtoupper($request->get('serie', 'F010'));
 
-        $ultimoCorrelativo = (int) Comprobante::where('tipo_documento', $tipoDocumento)
+        $ultimoCorrelativo = (int) Comprobante::withTrashed()
+            ->where('tipo_documento', $tipoDocumento)
             ->where('serie', $serie)
             ->max('correlativo');
 

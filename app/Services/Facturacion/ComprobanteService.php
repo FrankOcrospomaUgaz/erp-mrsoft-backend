@@ -266,7 +266,8 @@ class ComprobanteService
 
     private function siguienteCorrelativo(string $tipoDocumento, string $serie): int
     {
-        $ultimo = Comprobante::where('tipo_documento', $tipoDocumento)
+        $ultimo = Comprobante::withTrashed()
+            ->where('tipo_documento', $tipoDocumento)
             ->where('serie', $serie)
             ->lockForUpdate()
             ->orderByDesc('correlativo')
