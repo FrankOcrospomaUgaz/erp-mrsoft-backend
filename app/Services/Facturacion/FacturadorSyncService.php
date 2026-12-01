@@ -78,7 +78,7 @@ class FacturadorSyncService
                     $resumen['errores'][] = [
                         'facturador' => $facturador->nombre_comercial ?: $facturador->razon_social,
                         'mensaje' => 'Estado de facturador no reconocido: ' . ($estadoProveedor ?: '(vacío)'),
-                        'comprobante' => $comprobante->serie . '-' . $comprobante->correlativo,
+                        'comprobante' => $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT),
                     ];
                     continue;
                 }

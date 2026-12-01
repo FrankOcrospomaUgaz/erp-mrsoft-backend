@@ -448,7 +448,7 @@ class ComprobanteController extends Controller
 
         return response($pdfContent, 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="comprobante-' . $comprobante->serie . '-' . $comprobante->correlativo . '.pdf"',
+            'Content-Disposition' => 'inline; filename="comprobante-' . $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT) . '.pdf"',
         ]);
     }
 
@@ -691,7 +691,7 @@ class ComprobanteController extends Controller
                 $fallidos++;
                 $detalles[] = [
                     'id' => $comprobante->id,
-                    'numero' => $comprobante->serie . '-' . $comprobante->correlativo,
+                    'numero' => $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT),
                     'estado' => 'error',
                     'motivo' => 'Sin número telefónico',
                 ];
@@ -712,7 +712,7 @@ class ComprobanteController extends Controller
                     $enviados++;
                     $detalles[] = [
                         'id' => $comprobante->id,
-                        'numero' => $comprobante->serie . '-' . $comprobante->correlativo,
+                        'numero' => $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT),
                         'estado' => 'enviado',
                     ];
                 } else {
@@ -723,7 +723,7 @@ class ComprobanteController extends Controller
                     $fallidos++;
                     $detalles[] = [
                         'id' => $comprobante->id,
-                        'numero' => $comprobante->serie . '-' . $comprobante->correlativo,
+                        'numero' => $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT),
                         'estado' => 'error',
                         'motivo' => $resultado['error'] ?? 'Fallo envío',
                     ];
@@ -736,7 +736,7 @@ class ComprobanteController extends Controller
                 $fallidos++;
                 $detalles[] = [
                     'id' => $comprobante->id,
-                    'numero' => $comprobante->serie . '-' . $comprobante->correlativo,
+                    'numero' => $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT),
                     'estado' => 'error',
                     'motivo' => $e->getMessage(),
                 ];
@@ -769,7 +769,7 @@ class ComprobanteController extends Controller
             'facturador_id' => ['nullable', 'integer', 'exists:facturadores,id'],
             'tipo_documento' => ['required', Rule::in(['F', 'B'])],
             'serie' => ['nullable', 'string', 'size:4', 'regex:/^[FB]\d{3}$/'],
-            'correlativo' => ['nullable', 'integer', 'min:1'],
+            'correlativo' => ['nullable', 'regex:/^\d{8}$/', 'not_in:00000000'],
             'moneda' => ['nullable', 'string', 'size:3'],
             'forma_pago' => ['nullable', Rule::in(['C'])],
             'fecha_emision' => ['nullable', 'date'],

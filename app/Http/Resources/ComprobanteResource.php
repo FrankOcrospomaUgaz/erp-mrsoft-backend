@@ -21,7 +21,7 @@ class ComprobanteResource extends JsonResource
             'facturador_id' => $this->facturador_id,
             'tipo_documento' => $this->tipo_documento,
             'serie' => $this->serie,
-            'correlativo' => $this->correlativo,
+            'correlativo' => str_pad((string) $this->correlativo, 8, '0', STR_PAD_LEFT),
             'numero' => $this->serie . '-' . str_pad((string) $this->correlativo, 8, '0', STR_PAD_LEFT),
             'moneda' => $this->moneda,
             'forma_pago' => $this->forma_pago,

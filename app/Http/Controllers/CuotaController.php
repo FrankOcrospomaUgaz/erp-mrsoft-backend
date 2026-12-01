@@ -314,8 +314,8 @@ class CuotaController extends Controller
             'status' => 200,
             'data' => [
                 'serie' => $serie,
-                'ultimo_correlativo' => $ultimoCorrelativo,
-                'siguiente_correlativo' => $siguienteCorrelativo,
+                'ultimo_correlativo' => str_pad((string) $ultimoCorrelativo, 8, '0', STR_PAD_LEFT),
+                'siguiente_correlativo' => str_pad((string) $siguienteCorrelativo, 8, '0', STR_PAD_LEFT),
                 'facturador' => [
                     'id' => $facturador?->id,
                     'modo' => $facturador?->modo ?? 'simulacion',
@@ -489,7 +489,7 @@ class CuotaController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'serie' => 'required|string|size:4|regex:/^[FB]\d{3}$/i',
-            'correlativo' => 'required|integer|min:1',
+            'correlativo' => ['required', 'regex:/^\d{8}$/', 'not_in:00000000'],
             'fecha_emision' => 'nullable|date',
             'monto_total' => 'nullable|numeric|min:0',
             'tipo_documento' => 'nullable|in:F,B',
