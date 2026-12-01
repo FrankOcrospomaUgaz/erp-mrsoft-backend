@@ -39,6 +39,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::apiResource('contratos', App\Http\Controllers\ContratoController::class)->only(['index', 'show']);
     Route::post('contratos/{id}/firmar-cliente', [App\Http\Controllers\ContratoController::class, 'firmarCliente']);
     Route::put('contratos/{id}/acta-variables', [App\Http\Controllers\ContratoController::class, 'saveActaVariables']);
+    Route::middleware(AdminOnly::class)->get('cuotas/siguiente-correlativo', [App\Http\Controllers\CuotaController::class, 'siguienteCorrelativo']);
     Route::apiResource('cuotas', App\Http\Controllers\CuotaController::class)->only(['index', 'show']);
     Route::post('cuotas/{cuota}/kuti-checkout', [App\Http\Controllers\KutiPaymentController::class, 'checkout']);
     Route::post('cuotas/{cuota}/kuti-confirm', [App\Http\Controllers\KutiPaymentController::class, 'confirm']);
@@ -102,7 +103,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('contratos/{contrato}/certificado-digital', [App\Http\Controllers\ContratoDocumentoController::class, 'saveCertificateData']);
         Route::delete('documentos-contrato/{documento}', [App\Http\Controllers\ContratoDocumentoController::class, 'destroy']);
         Route::post('cuotas/{cuota}/reenviar-factura', [App\Http\Controllers\CuotaController::class, 'reenviarFactura']);
-        Route::get('cuotas/siguiente-correlativo', [App\Http\Controllers\CuotaController::class, 'siguienteCorrelativo']);
         Route::post('cuotas/{cuota}/generar-factura', [App\Http\Controllers\CuotaController::class, 'generarFactura']);
         Route::apiResource('cuotas', App\Http\Controllers\CuotaController::class)->only(['store', 'update', 'destroy']);
         Route::apiResource('avisos-saas', App\Http\Controllers\AvisoSaasController::class);
