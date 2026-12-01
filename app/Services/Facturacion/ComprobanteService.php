@@ -50,7 +50,7 @@ class ComprobanteService
                 'serie' => $serie,
                 'correlativo' => $correlativo,
                 'moneda' => $data['moneda'] ?? 'PEN',
-                'forma_pago' => $data['forma_pago'] ?? 'C',
+                'forma_pago' => 'C',
                 'fecha_emision' => $fecha,
                 'hora_emision' => $ahoraFiscal->format('H:i:s'),
                 'subtotal' => $totales['subtotal'],
@@ -86,6 +86,12 @@ class ComprobanteService
             }
 
             $this->validarPermisoFacturacion($comprobante->cliente, $comprobante->contrato);
+
+            // Todas las nuevas emisiones y reemisiones del ERP se generan al contado.
+            if ($comprobante->forma_pago !== 'C') {
+                $comprobante->update(['forma_pago' => 'C', 'payload' => null]);
+                $comprobante->refresh();
+            }
 
             $hoyFiscal = Carbon::now(config('facturacion.timezone', 'America/Lima'))->startOfDay();
             if ($comprobante->fecha_emision->startOfDay()->greaterThan($hoyFiscal)) {
@@ -173,7 +179,7 @@ class ComprobanteService
                 'serie' => strtoupper($data['serie'] ?? $comprobante->serie),
                 'correlativo' => $data['correlativo'] ?? $comprobante->correlativo,
                 'moneda' => strtoupper($data['moneda'] ?? $comprobante->moneda),
-                'forma_pago' => $data['forma_pago'] ?? $comprobante->forma_pago,
+                'forma_pago' => 'C',
                 'fecha_emision' => $data['fecha_emision'] ?? $comprobante->fecha_emision,
                 'subtotal' => $totales['subtotal'],
                 'igv' => $totales['igv'],

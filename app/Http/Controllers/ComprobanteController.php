@@ -768,7 +768,7 @@ class ComprobanteController extends Controller
             'serie' => ['nullable', 'string', 'size:4', 'regex:/^[FB]\d{3}$/'],
             'correlativo' => ['nullable', 'integer', 'min:1'],
             'moneda' => ['nullable', 'string', 'size:3'],
-            'forma_pago' => ['nullable', Rule::in(['C', 'D'])],
+            'forma_pago' => ['nullable', Rule::in(['C'])],
             'fecha_emision' => ['nullable', 'date'],
             'emitir' => ['nullable', 'boolean'],
             'detalles' => ['required', 'array', 'min:1'],
