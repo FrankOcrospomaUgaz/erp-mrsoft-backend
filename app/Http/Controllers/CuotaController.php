@@ -23,7 +23,7 @@ class CuotaController extends Controller
     {
         $clienteIds = $this->accessibleClienteIds($request);
         $query = Cuota::with([
-            'contrato.cliente',
+            'contrato.cliente.parent_cliente.parent_cliente',
             'contrato.contratoProductoModulos.producto',
             'contrato.contratoProductoModulos.modulo',
             'pagos_cuota',
@@ -121,7 +121,7 @@ class CuotaController extends Controller
     {
         // Cargar todas las relaciones necesarias
         $cuota->load([
-            'contrato.cliente',
+            'contrato.cliente.parent_cliente.parent_cliente',
             'contrato.contratoProductoModulos.producto',
             'contrato.contratoProductoModulos.modulo',
             'pagos_cuota',
