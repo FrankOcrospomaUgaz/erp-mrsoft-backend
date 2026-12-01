@@ -451,7 +451,7 @@ class CuotaController extends Controller
                     // Recalcular en backend usando el último comprobante de esta serie.
                     'correlativo' => null,
                     'moneda' => 'PEN',
-                    'forma_pago' => 'D',
+                    'forma_pago' => 'C',
                     'fecha_emision' => $fechaEmision,
                     'detalles' => $detallesFactura,
                 ], false);
@@ -494,7 +494,7 @@ class CuotaController extends Controller
             'monto_total' => 'nullable|numeric|min:0',
             'tipo_documento' => 'nullable|in:F,B',
             'moneda' => 'nullable|string|in:PEN,USD,EUR',
-            'forma_pago' => 'nullable|in:C,D',
+            'forma_pago' => 'nullable|in:C',
             'subtotal' => 'nullable|numeric|min:0',
             'igv' => 'nullable|numeric|min:0',
             'receptor_documento' => 'nullable|string|max:20',
@@ -567,7 +567,7 @@ class CuotaController extends Controller
                     'serie' => $serie,
                     'correlativo' => $correlativo,
                     'moneda' => $request->get('moneda', 'PEN'),
-                    'forma_pago' => $request->get('forma_pago', 'C'),
+                    'forma_pago' => 'C',
                     'fecha_emision' => $fechaEmision,
                     'hora_emision' => now()->format('H:i:s'),
                     'subtotal' => $subtotal,
