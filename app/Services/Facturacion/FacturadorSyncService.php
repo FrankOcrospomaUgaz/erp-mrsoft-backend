@@ -86,14 +86,15 @@ class FacturadorSyncService
                 $idSolicitud = $item['id_solicitud'] ?? $comprobante->solicitud_facturador_id;
                 $fechaEnvio = $this->parsearFecha($item['fechahora_enviosunat'] ?? null);
                 $fechaRespuesta = $this->parsearFecha($item['fechahora_respuestasunat'] ?? null);
+                $esAceptado = in_array($estadoLocal, ['M', 'T', 'U'], true);
                 $actualizacion = [
                     'estado' => $estadoLocal,
                     'solicitud_facturador_id' => $idSolicitud ? (string) $idSolicitud : null,
                     'nombre_documento' => $item['nombre_solicitud'] ?? $comprobante->nombre_documento,
                     'fecha_envio' => $fechaEnvio ?? $comprobante->fecha_envio,
                     'fecha_respuesta' => $fechaRespuesta ?? $comprobante->fecha_respuesta,
-                    'error_code' => $item['error_code'] ?? null,
-                    'error_text' => $item['error_text'] ?? null,
+                    'error_code' => $esAceptado ? null : ($item['error_code'] ?? null),
+                    'error_text' => $esAceptado ? null : ($item['error_text'] ?? null),
                     'sunat_response' => array_merge($comprobante->sunat_response ?? [], [
                         'sync_facturador' => $item,
                         'estado_solicitud' => $estadoProveedor,
@@ -116,10 +117,10 @@ class FacturadorSyncService
                         $actualizacion['zip_path'] = $path;
                         $actualizacion['sunat_response'] = array_merge($actualizacion['sunat_response'], [
                             'fileZIPBASE64' => $zipBase64,
-                            'sync_facturador' => [
+                            'sync_facturador' => array_merge($actualizacion['sunat_response']['sync_facturador'] ?? [], [
                                 'estado_solicitud' => $estadoProveedor,
                                 'sincronizado_en' => now()->toIso8601String(),
-                            ],
+                            ]),
                         ]);
                         $resumen['cdr_descargados']++;
                     }
