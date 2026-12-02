@@ -18,6 +18,30 @@ class ComprobanteResource extends JsonResource
             'cliente' => $this->whenLoaded('cliente', fn () => new ClienteResource($this->cliente)),
             'contrato_id' => $this->contrato_id,
             'cuota_id' => $this->cuota_id,
+            'cuenta_por_cobrar' => $this->whenLoaded('cuota', function () {
+                if (!$this->cuota) {
+                    return null;
+                }
+
+                $cuota = $this->cuota;
+                $montoPagado = $cuota->relationLoaded('pagos_cuota')
+                    ? $cuota->pagos_cuota->where('estado_revision', 'aprobado')->sum('monto_pagado')
+                    : $cuota->pagos_cuota()->where('estado_revision', 'aprobado')->sum('monto_pagado');
+
+                return [
+                    'id' => $cuota->id,
+                    'contrato_id' => $cuota->contrato_id,
+                    'contrato_numero' => $cuota->contrato?->numero,
+                    'cliente' => $cuota->contrato?->cliente?->razon_social
+                        ?? $cuota->contrato?->cliente?->nombre_comercial,
+                    'monto_total' => (float) $cuota->monto,
+                    'monto_pagado' => round((float) $montoPagado, 2),
+                    'monto_pendiente' => round(max(0, (float) $cuota->monto - (float) $montoPagado), 2),
+                    'fecha_vencimiento' => $cuota->fecha_vencimiento?->format('Y-m-d'),
+                    'fecha_pago' => $cuota->fecha_pago?->format('Y-m-d'),
+                    'situacion' => $cuota->situacion,
+                ];
+            }),
             'comprobante_origen_id' => $this->comprobante_origen_id,
             'reemplazado' => $this->whenLoaded('reemplazo', fn () => $this->reemplazo !== null),
             'facturador_id' => $this->facturador_id,

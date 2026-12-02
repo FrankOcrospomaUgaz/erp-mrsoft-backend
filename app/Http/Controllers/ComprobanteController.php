@@ -41,7 +41,14 @@ class ComprobanteController extends Controller
         $perPage = (int) $request->get('per_page', 10);
         $clienteIds = $this->accessibleClienteIds($request);
 
-        $query = Comprobante::with(['cliente.contactos_clientes', 'detalles', 'facturador', 'reemplazo'])
+        $query = Comprobante::with([
+            'cliente.contactos_clientes',
+            'detalles',
+            'facturador',
+            'reemplazo',
+            'cuota.contrato.cliente',
+            'cuota.pagos_cuota',
+        ])
             ->latest()
             ->when($clienteIds, fn ($query) => $query->where(function ($scope) use ($clienteIds) {
                 $scope->whereIn('cliente_id', $clienteIds)
