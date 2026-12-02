@@ -498,6 +498,24 @@ class ComprobanteController extends Controller
         return $this->downloadStoredFile($request, (int) $id, 'xml_path', 'xml-request.json');
     }
 
+    public function downloadPublicXml(Request $request, $id, SunatClient $sunatClient)
+    {
+        $comprobante = Comprobante::with('facturador')->find($id);
+        if (!$comprobante) {
+            return response()->json(['status' => 404, 'message' => 'Comprobante no encontrado'], 404);
+        }
+
+        $xml = $this->obtenerXmlParaWhatsApp($comprobante, $sunatClient);
+        if (!($xml['ok'] ?? false)) {
+            return response()->json(['status' => 404, 'message' => $xml['mensaje'] ?? 'No se pudo recuperar el XML.'], 404);
+        }
+
+        return response($xml['content'], 200, [
+            'Content-Type' => 'application/xml; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . basename($xml['filename']) . '"',
+        ]);
+    }
+
     public function downloadCdr(Request $request, $id)
     {
         return $this->downloadStoredFile($request, (int) $id, 'cdr_path', 'cdr-response.json');
@@ -616,6 +634,18 @@ class ComprobanteController extends Controller
         }
 
         return ['ok' => true] + $xml;
+    }
+
+    private function urlDescargaXmlParaWhatsApp(Request $request, Comprobante $comprobante): string
+    {
+        $rutaFirmada = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'comprobantes.public-xml',
+            now()->addDays(30),
+            ['id' => $comprobante->id],
+            false
+        );
+
+        return $request->getSchemeAndHttpHost() . $rutaFirmada;
     }
 
     public function pdf(Request $request, $id)
@@ -779,7 +809,7 @@ class ComprobanteController extends Controller
             . ($numero % 1_000_000 ? ' ' . $this->numeroEnPalabras($numero % 1_000_000) : '');
     }
 
-    public function enviarWhatsApp(Request $request, $id, WhatsAppService $whatsAppService, SunatClient $sunatClient)
+    public function enviarWhatsApp(Request $request, $id, WhatsAppService $whatsAppService)
     {
         $comprobante = Comprobante::with(['cliente.contactos_clientes', 'facturador'])->find($id);
 
@@ -806,15 +836,11 @@ class ComprobanteController extends Controller
 
         try {
             $pdfBinary = $this->generarPdfBinary($comprobante);
-            $xml = $this->obtenerXmlParaWhatsApp($comprobante, $sunatClient);
-            if (!($xml['ok'] ?? false)) {
-                throw new \RuntimeException($xml['mensaje'] ?? 'No se pudo obtener el XML del comprobante.');
-            }
+            $xmlDownloadUrl = $this->urlDescargaXmlParaWhatsApp($request, $comprobante);
             $resultado = $whatsAppService->enviarComprobante(
                 $comprobante,
                 $pdfBinary,
-                $xml['content'],
-                $xml['filename'],
+                $xmlDownloadUrl,
                 $celular
             );
 
@@ -856,7 +882,7 @@ class ComprobanteController extends Controller
         }
     }
 
-    public function envioMasivoWhatsApp(Request $request, WhatsAppService $whatsAppService, SunatClient $sunatClient)
+    public function envioMasivoWhatsApp(Request $request, WhatsAppService $whatsAppService)
     {
         $this->denyCliente($request);
 
@@ -901,15 +927,11 @@ class ComprobanteController extends Controller
 
             try {
                 $pdfBinary = $this->generarPdfBinary($comprobante);
-                $xml = $this->obtenerXmlParaWhatsApp($comprobante, $sunatClient);
-                if (!($xml['ok'] ?? false)) {
-                    throw new \RuntimeException($xml['mensaje'] ?? 'No se pudo obtener el XML del comprobante.');
-                }
+                $xmlDownloadUrl = $this->urlDescargaXmlParaWhatsApp($request, $comprobante);
                 $resultado = $whatsAppService->enviarComprobante(
                     $comprobante,
                     $pdfBinary,
-                    $xml['content'],
-                    $xml['filename'],
+                    $xmlDownloadUrl,
                     $celular
                 );
 

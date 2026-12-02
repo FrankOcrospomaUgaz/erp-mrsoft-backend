@@ -20,6 +20,9 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::post('/webhooks/kuti', [App\Http\Controllers\KutiWebhookController::class, 'handle']);
 Route::post('/integrations/hotelhub/notices', [App\Http\Controllers\SaasIntegrationController::class, 'notices'])->middleware(VerifySaasSignature::class);
 Route::middleware('auth:sanctum')->get('/authenticate', [AuthController::class, 'authenticate']);
+Route::get('public/comprobantes/{id}/xml', [App\Http\Controllers\ComprobanteController::class, 'downloadPublicXml'])
+    ->middleware('signed:relative')
+    ->name('comprobantes.public-xml');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);

@@ -65,8 +65,7 @@ class WhatsAppService
     public function enviarComprobante(
         Comprobante $comprobante,
         string $pdfBinary,
-        string $xmlBinary,
-        string $xmlFilename,
+        string $xmlDownloadUrl,
         string $celular
     ): array {
         try {
@@ -80,7 +79,6 @@ class WhatsAppService
             $tipoSunat = $comprobante->tipo_documento === 'F' ? '01' : '03';
             $nombreBase = "{$emisorRuc}-{$tipoSunat}-{$numero}";
             $pdfFilename = $nombreBase . '.pdf';
-            $xmlFilename = basename($xmlFilename) ?: ($nombreBase . '.xml');
 
             $cliente = $comprobante->cliente;
             $nombreCliente = trim((string) (
@@ -93,14 +91,12 @@ class WhatsAppService
             $nombreEmisor = mb_strtoupper((string) ($emisor?->nombre_comercial ?: $emisor?->razon_social ?: 'GARZASOFT'), 'UTF-8');
 
             $captionPdf = "¡Hola, *{$nombreCliente}*! 👋\n\n"
-                . "Adjunto a este mensaje encontrarás tu comprobante electrónico *{$numero}*, emitido por *{$nombreEmisor}*. También te enviamos el archivo XML del comprobante.\n\n"
+                . "Adjunto a este mensaje encontrarás tu comprobante electrónico *{$numero}*, emitido por *{$nombreEmisor}*.\n\n"
+                . "Descarga el XML del comprobante aquí: {$xmlDownloadUrl}\n\n"
                 . "Si tienes alguna pregunta o necesitas asistencia adicional, responde a este mensaje. 📱\n\n"
                 . "¡Gracias por tu preferencia! ✨\n\nSaludos cordiales,\n{$nombreEmisor}";
-            $captionXml = "XML del comprobante electrónico *{$numero}* de *{$nombreEmisor}*.";
 
-            // Sube ambos antes de enviar para evitar mandar solo el PDF si falla la carga del XML.
             $pdfMediaId = $this->uploadDocumentMedia($pdfBinary, $pdfFilename, 'application/pdf');
-            $xmlMediaId = $this->uploadDocumentMedia($xmlBinary, $xmlFilename, 'application/xml');
             $endpoint = "{$this->baseUrl}/{$this->version}/{$this->phoneNumberId}/messages";
 
             $pdfResponse = $this->sendDocument($endpoint, $telefono, $pdfMediaId, $pdfFilename, $captionPdf);
@@ -108,21 +104,10 @@ class WhatsAppService
                 return $pdfResponse;
             }
 
-            $xmlResponse = $this->sendDocument($endpoint, $telefono, $xmlMediaId, $xmlFilename, $captionXml);
-            if (!$xmlResponse['success']) {
-                return [
-                    'success' => false,
-                    'partial_success' => true,
-                    'error' => 'El PDF se envió, pero no se pudo enviar el XML: ' . $xmlResponse['error'],
-                    'whatsapp_id' => $pdfResponse['whatsapp_id'],
-                ];
-            }
-
             return [
                 'success' => true,
-                'message' => 'PDF y XML enviados exitosamente por WhatsApp.',
+                'message' => 'Comprobante y enlace de descarga XML enviados exitosamente por WhatsApp.',
                 'whatsapp_id' => $pdfResponse['whatsapp_id'],
-                'xml_whatsapp_id' => $xmlResponse['whatsapp_id'],
             ];
         } catch (Exception $e) {
             Log::error('Excepción al enviar comprobantes por WhatsApp', ['error' => $e->getMessage()]);
