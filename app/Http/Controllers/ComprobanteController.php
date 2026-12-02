@@ -603,6 +603,21 @@ class ComprobanteController extends Controller
         return ['ok' => true, 'zip' => $zipBinary];
     }
 
+    private function obtenerXmlParaWhatsApp(Comprobante $comprobante, SunatClient $sunatClient): array
+    {
+        $zip = $this->obtenerZipCdr($comprobante, $sunatClient);
+        if (!($zip['ok'] ?? false)) {
+            return $zip;
+        }
+
+        $xml = CdrInspector::extraerXmlEmitido($zip['zip']);
+        if (!$xml) {
+            return ['ok' => false, 'mensaje' => 'El ZIP del facturador no contiene el XML original del comprobante.'];
+        }
+
+        return ['ok' => true] + $xml;
+    }
+
     public function pdf(Request $request, $id)
     {
         $comprobante = Comprobante::with([
@@ -764,7 +779,7 @@ class ComprobanteController extends Controller
             . ($numero % 1_000_000 ? ' ' . $this->numeroEnPalabras($numero % 1_000_000) : '');
     }
 
-    public function enviarWhatsApp(Request $request, $id, WhatsAppService $whatsAppService)
+    public function enviarWhatsApp(Request $request, $id, WhatsAppService $whatsAppService, SunatClient $sunatClient)
     {
         $comprobante = Comprobante::with(['cliente.contactos_clientes', 'facturador'])->find($id);
 
@@ -791,7 +806,17 @@ class ComprobanteController extends Controller
 
         try {
             $pdfBinary = $this->generarPdfBinary($comprobante);
-            $resultado = $whatsAppService->enviarComprobante($comprobante, $pdfBinary, $celular);
+            $xml = $this->obtenerXmlParaWhatsApp($comprobante, $sunatClient);
+            if (!($xml['ok'] ?? false)) {
+                throw new \RuntimeException($xml['mensaje'] ?? 'No se pudo obtener el XML del comprobante.');
+            }
+            $resultado = $whatsAppService->enviarComprobante(
+                $comprobante,
+                $pdfBinary,
+                $xml['content'],
+                $xml['filename'],
+                $celular
+            );
 
             if ($resultado['success']) {
                 $comprobante->update([
@@ -831,7 +856,7 @@ class ComprobanteController extends Controller
         }
     }
 
-    public function envioMasivoWhatsApp(Request $request, WhatsAppService $whatsAppService)
+    public function envioMasivoWhatsApp(Request $request, WhatsAppService $whatsAppService, SunatClient $sunatClient)
     {
         $this->denyCliente($request);
 
@@ -876,7 +901,17 @@ class ComprobanteController extends Controller
 
             try {
                 $pdfBinary = $this->generarPdfBinary($comprobante);
-                $resultado = $whatsAppService->enviarComprobante($comprobante, $pdfBinary, $celular);
+                $xml = $this->obtenerXmlParaWhatsApp($comprobante, $sunatClient);
+                if (!($xml['ok'] ?? false)) {
+                    throw new \RuntimeException($xml['mensaje'] ?? 'No se pudo obtener el XML del comprobante.');
+                }
+                $resultado = $whatsAppService->enviarComprobante(
+                    $comprobante,
+                    $pdfBinary,
+                    $xml['content'],
+                    $xml['filename'],
+                    $celular
+                );
 
                 if ($resultado['success']) {
                     $comprobante->update([

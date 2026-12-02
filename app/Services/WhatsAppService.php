@@ -3,9 +3,9 @@
 namespace App\Services;
 
 use App\Models\Comprobante;
+use Exception;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Exception;
 
 class WhatsAppService
 {
@@ -13,7 +13,6 @@ class WhatsAppService
     protected string $phoneNumberId;
     protected string $version;
     protected string $baseUrl;
-    protected string $templateName;
 
     public function __construct()
     {
@@ -21,17 +20,12 @@ class WhatsAppService
         $this->phoneNumberId = (string) config('services.whatsapp.phone_number_id');
         $this->version = (string) config('services.whatsapp.version', 'v19.0');
         $this->baseUrl = rtrim((string) config('services.whatsapp.base_url', 'https://graph.facebook.com'), '/');
-        $this->templateName = (string) config('services.whatsapp.template_name', 'hotelhub_pdf_invoice');
     }
 
-    /**
-     * Normalizar número de teléfono (remueve caracteres no numéricos y agrega prefijo si falta)
-     */
     public function formatPhoneNumber(string $phone): string
     {
         $cleaned = preg_replace('/[^0-9]/', '', $phone);
 
-        // Si es un celular peruano de 9 dígitos sin prefijo (empieza con 9)
         if (strlen($cleaned) === 9 && str_starts_with($cleaned, '9')) {
             return '51' . $cleaned;
         }
@@ -39,27 +33,25 @@ class WhatsAppService
         return $cleaned;
     }
 
-    /**
-     * Subir archivo PDF a Meta WhatsApp Media API
-     */
-    public function uploadPdfMedia(string $pdfBinary, string $filename): string
+    public function uploadDocumentMedia(string $content, string $filename, string $mimeType): string
     {
         if (empty($this->token)) {
             throw new Exception('Token de Meta WhatsApp API (META_AUTH_TOKEN) no configurado en el servidor.');
         }
 
         $endpoint = "{$this->baseUrl}/{$this->version}/{$this->phoneNumberId}/media";
-
         $response = Http::withToken($this->token)
-            ->attach('file', $pdfBinary, $filename, ['Content-Type' => 'application/pdf'])
-            ->post($endpoint, [
-                'messaging_product' => 'whatsapp',
-            ]);
+            ->attach('file', $content, $filename, ['Content-Type' => $mimeType])
+            ->post($endpoint, ['messaging_product' => 'whatsapp']);
 
         if (!$response->successful()) {
-            $errorMsg = $response->json('error.message') ?? $response->body();
-            Log::error('Error al subir PDF a WhatsApp Media API', ['status' => $response->status(), 'response' => $response->body()]);
-            throw new Exception('Fallo al subir PDF a WhatsApp: ' . $errorMsg);
+            $error = $response->json('error.message') ?? $response->body();
+            Log::error('Error al subir documento a WhatsApp Media API', [
+                'filename' => $filename,
+                'status' => $response->status(),
+                'response' => $response->body(),
+            ]);
+            throw new Exception("Fallo al subir {$filename} a WhatsApp: {$error}");
         }
 
         $mediaId = $response->json('id');
@@ -70,117 +62,100 @@ class WhatsAppService
         return $mediaId;
     }
 
-    /**
-     * Enviar comprobante por WhatsApp (intenta plantilla Meta o documento directo como respaldo)
-     */
-    public function enviarComprobante(Comprobante $comprobante, string $pdfBinary, string $celular): array
-    {
+    public function enviarComprobante(
+        Comprobante $comprobante,
+        string $pdfBinary,
+        string $xmlBinary,
+        string $xmlFilename,
+        string $celular
+    ): array {
         try {
             $telefono = $this->formatPhoneNumber($celular);
-
-            if (empty($telefono)) {
-                return [
-                    'success' => false,
-                    'error' => 'El número de teléfono proporcionado no es válido.',
-                ];
+            if ($telefono === '') {
+                return ['success' => false, 'error' => 'El número de teléfono proporcionado no es válido.'];
             }
 
-            $numeroComprobante = $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT);
-            $filename = 'comprobante-' . $numeroComprobante . '.pdf';
+            $numero = $comprobante->serie . '-' . str_pad((string) $comprobante->correlativo, 8, '0', STR_PAD_LEFT);
+            $emisorRuc = preg_replace('/\D+/', '', (string) ($comprobante->facturador?->ruc ?? '')) ?: 'SUNAT';
+            $tipoSunat = $comprobante->tipo_documento === 'F' ? '01' : '03';
+            $nombreBase = "{$emisorRuc}-{$tipoSunat}-{$numero}";
+            $pdfFilename = $nombreBase . '.pdf';
+            $xmlFilename = basename($xmlFilename) ?: ($nombreBase . '.xml');
 
-            // 1. Subir PDF a Meta
-            $mediaId = $this->uploadPdfMedia($pdfBinary, $filename);
+            $cliente = $comprobante->cliente;
+            $nombreCliente = trim((string) (
+                $cliente?->razon_social
+                ?? $cliente?->nombre_comercial
+                ?? $comprobante->receptor_nombre
+                ?? 'CLIENTE'
+            ));
+            $emisor = $comprobante->facturador;
+            $nombreEmisor = mb_strtoupper((string) ($emisor?->nombre_comercial ?: $emisor?->razon_social ?: 'GARZASOFT'), 'UTF-8');
 
-            // 2. Preparar variables para la plantilla de Meta
-            $clienteModel = $comprobante->cliente;
-            $nombreCliente = strtoupper($clienteModel?->razon_social ?? $clienteModel?->nombre_comercial ?? 'CLIENTE');
-            $docCliente = $clienteModel?->ruc ?? $clienteModel?->contactos_clientes?->first()?->dni ?? '';
-            $clienteTexto = trim($docCliente . ' - ' . $nombreCliente);
+            $captionPdf = "¡Hola, *{$nombreCliente}*! 👋\n\n"
+                . "Adjunto a este mensaje encontrarás tu comprobante electrónico *{$numero}*, emitido por *{$nombreEmisor}*. También te enviamos el archivo XML del comprobante.\n\n"
+                . "Si tienes alguna pregunta o necesitas asistencia adicional, responde a este mensaje. 📱\n\n"
+                . "¡Gracias por tu preferencia! ✨\n\nSaludos cordiales,\n{$nombreEmisor}";
+            $captionXml = "XML del comprobante electrónico *{$numero}* de *{$nombreEmisor}*.";
 
-            $facturador = $comprobante->facturador ?? \App\Models\Facturador::where('activo', true)->first();
-            $razonSocialEmisor = strtoupper($facturador?->razon_social ?? 'MRSOFT');
-            $nombreComercialEmisor = strtoupper($facturador?->nombre_comercial ?? $razonSocialEmisor);
-            $firma = 'MrSoft ERP';
-            $downloadBillUrl = url('/api/comprobantes/' . $comprobante->id . '/pdf');
-
+            // Sube ambos antes de enviar para evitar mandar solo el PDF si falla la carga del XML.
+            $pdfMediaId = $this->uploadDocumentMedia($pdfBinary, $pdfFilename, 'application/pdf');
+            $xmlMediaId = $this->uploadDocumentMedia($xmlBinary, $xmlFilename, 'application/xml');
             $endpoint = "{$this->baseUrl}/{$this->version}/{$this->phoneNumberId}/messages";
 
-            // Intentar envío por Template hotelhub_pdf_invoice primero
-            $templatePayload = [
-                'messaging_product' => 'whatsapp',
-                'to' => $telefono,
-                'type' => 'template',
-                'template' => [
-                    'name' => $this->templateName,
-                    'language' => ['code' => 'es'],
-                    'components' => [
-                        [
-                            'type' => 'header',
-                            'parameters' => [
-                                [
-                                    'type' => 'document',
-                                    'document' => [
-                                        'id' => $mediaId,
-                                        'filename' => $filename,
-                                    ],
-                                ],
-                            ],
-                        ],
-                        [
-                            'type' => 'body',
-                            'parameters' => [
-                                ['type' => 'text', 'text' => $clienteTexto],
-                                ['type' => 'text', 'text' => $numeroComprobante],
-                                ['type' => 'text', 'text' => $razonSocialEmisor],
-                                ['type' => 'text', 'text' => $nombreComercialEmisor],
-                                ['type' => 'text', 'text' => $firma],
-                            ],
-                        ],
-                    ],
-                ],
-            ];
-
-            $response = Http::withToken($this->token)
-                ->post($endpoint, $templatePayload);
-
-            // Si la plantilla falla o no existe en la cuenta de Meta del usuario, usar respaldo por mensaje de documento directo
-            if (!$response->successful()) {
-                Log::warning('Respuesta plantilla WhatsApp no exitosa, intentando respaldo con tipo document', ['response' => $response->body()]);
-
-                $documentPayload = [
-                    'messaging_product' => 'whatsapp',
-                    'to' => $telefono,
-                    'type' => 'document',
-                    'document' => [
-                        'id' => $mediaId,
-                        'filename' => $filename,
-                        'caption' => "Estimado(a) {$nombreCliente}, adjuntamos su comprobante electrónico {$numeroComprobante} emitido por {$razonSocialEmisor}.",
-                    ],
-                ];
-
-                $response = Http::withToken($this->token)
-                    ->post($endpoint, $documentPayload);
+            $pdfResponse = $this->sendDocument($endpoint, $telefono, $pdfMediaId, $pdfFilename, $captionPdf);
+            if (!$pdfResponse['success']) {
+                return $pdfResponse;
             }
 
-            if ($response->successful() && isset($response->json()['messages'])) {
+            $xmlResponse = $this->sendDocument($endpoint, $telefono, $xmlMediaId, $xmlFilename, $captionXml);
+            if (!$xmlResponse['success']) {
                 return [
-                    'success' => true,
-                    'message' => 'Comprobante enviado exitosamente por WhatsApp.',
-                    'whatsapp_id' => $response->json('messages.0.id'),
+                    'success' => false,
+                    'partial_success' => true,
+                    'error' => 'El PDF se envió, pero no se pudo enviar el XML: ' . $xmlResponse['error'],
+                    'whatsapp_id' => $pdfResponse['whatsapp_id'],
                 ];
             }
 
-            $errorMsg = $response->json('error.message') ?? $response->body();
             return [
-                'success' => false,
-                'error' => 'Mensaje no aceptado por WhatsApp: ' . $errorMsg,
+                'success' => true,
+                'message' => 'PDF y XML enviados exitosamente por WhatsApp.',
+                'whatsapp_id' => $pdfResponse['whatsapp_id'],
+                'xml_whatsapp_id' => $xmlResponse['whatsapp_id'],
             ];
         } catch (Exception $e) {
-            Log::error('Excepción al enviar WhatsApp de comprobante', ['error' => $e->getMessage()]);
-            return [
-                'success' => false,
-                'error' => $e->getMessage(),
-            ];
+            Log::error('Excepción al enviar comprobantes por WhatsApp', ['error' => $e->getMessage()]);
+
+            return ['success' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    private function sendDocument(string $endpoint, string $telefono, string $mediaId, string $filename, string $caption): array
+    {
+        $response = Http::withToken($this->token)->post($endpoint, [
+            'messaging_product' => 'whatsapp',
+            'to' => $telefono,
+            'type' => 'document',
+            'document' => [
+                'id' => $mediaId,
+                'filename' => $filename,
+                'caption' => $caption,
+            ],
+        ]);
+
+        $messageId = $response->json('messages.0.id');
+        if ($response->successful() && $messageId) {
+            return ['success' => true, 'whatsapp_id' => $messageId];
+        }
+
+        $error = $response->json('error.message') ?? $response->body();
+        Log::error('WhatsApp rechazó el envío de un documento', [
+            'filename' => $filename,
+            'status' => $response->status(),
+            'response' => $response->body(),
+        ]);
+
+        return ['success' => false, 'error' => "WhatsApp rechazó {$filename}: {$error}"];
     }
 }

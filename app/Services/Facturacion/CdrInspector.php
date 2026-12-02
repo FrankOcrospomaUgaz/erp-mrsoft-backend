@@ -19,6 +19,16 @@ class CdrInspector
 
     public static function extraerCdr(string $zipBinary): ?array
     {
+        return self::extraerXmlDeZip($zipBinary, true);
+    }
+
+    public static function extraerXmlEmitido(string $zipBinary): ?array
+    {
+        return self::extraerXmlDeZip($zipBinary, false);
+    }
+
+    private static function extraerXmlDeZip(string $zipBinary, bool $esCdr): ?array
+    {
         if (!class_exists(ZipArchive::class)) {
             return null;
         }
@@ -43,7 +53,7 @@ class CdrInspector
                 $entry = $zip->getNameIndex($index);
                 if (!is_string($entry)
                     || strtolower(pathinfo($entry, PATHINFO_EXTENSION)) !== 'xml'
-                    || stripos(basename($entry), 'R-') !== 0) {
+                    || (stripos(basename($entry), 'R-') === 0) !== $esCdr) {
                     continue;
                 }
 
