@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Cuota;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -19,28 +20,9 @@ class ComprobanteResource extends JsonResource
             'contrato_id' => $this->contrato_id,
             'cuota_id' => $this->cuota_id,
             'cuenta_por_cobrar' => $this->whenLoaded('cuota', function () {
-                if (!$this->cuota) {
-                    return null;
-                }
+                $cuota = $this->cuota ?? $this->buscarCuentaPorCobrarCoincidente();
 
-                $cuota = $this->cuota;
-                $montoPagado = $cuota->relationLoaded('pagos_cuota')
-                    ? $cuota->pagos_cuota->where('estado_revision', 'aprobado')->sum('monto_pagado')
-                    : $cuota->pagos_cuota()->where('estado_revision', 'aprobado')->sum('monto_pagado');
-
-                return [
-                    'id' => $cuota->id,
-                    'contrato_id' => $cuota->contrato_id,
-                    'contrato_numero' => $cuota->contrato?->numero,
-                    'cliente' => $cuota->contrato?->cliente?->razon_social
-                        ?? $cuota->contrato?->cliente?->nombre_comercial,
-                    'monto_total' => (float) $cuota->monto,
-                    'monto_pagado' => round((float) $montoPagado, 2),
-                    'monto_pendiente' => round(max(0, (float) $cuota->monto - (float) $montoPagado), 2),
-                    'fecha_vencimiento' => $cuota->fecha_vencimiento?->format('Y-m-d'),
-                    'fecha_pago' => $cuota->fecha_pago?->format('Y-m-d'),
-                    'situacion' => $cuota->situacion,
-                ];
+                return $cuota ? $this->formatearCuentaPorCobrar($cuota, !$this->cuota_id) : null;
             }),
             'comprobante_origen_id' => $this->comprobante_origen_id,
             'reemplazado' => $this->whenLoaded('reemplazo', fn () => $this->reemplazo !== null),
@@ -89,6 +71,61 @@ class ComprobanteResource extends JsonResource
             'error_envio_cliente' => $this->error_envio_cliente,
             'detalles' => ComprobanteDetalleResource::collection($this->whenLoaded('detalles')),
             'created_at' => $this->created_at,
+        ];
+    }
+
+    /**
+     * Recupera el vínculo de facturas anteriores que se emitieron desde
+     * Facturación sin guardar cuota_id. Solo lo hace si fecha, importe y
+     * cliente/contrato apuntan a una única cuota todavía sin comprobante.
+     */
+    private function buscarCuentaPorCobrarCoincidente(): ?Cuota
+    {
+        if (!$this->fecha_emision || !$this->total) {
+            return null;
+        }
+
+        $query = Cuota::query()
+            ->with(['contrato.cliente', 'pagos_cuota'])
+            ->whereDate('fecha_vencimiento', $this->fecha_emision)
+            ->whereRaw('ABS(cuotas.monto - ?) < 0.01', [(float) $this->total])
+            ->whereDoesntHave('comprobante');
+
+        if ($this->contrato_id) {
+            $query->where('contrato_id', $this->contrato_id);
+        } elseif ($this->cliente_id) {
+            $query->whereHas('contrato', fn ($contrato) => $contrato->where('cliente_id', $this->cliente_id));
+        } elseif ($this->receptor_documento) {
+            $documento = $this->receptor_documento;
+            $query->whereHas('contrato.cliente', fn ($cliente) => $cliente->where('ruc', $documento));
+        } else {
+            return null;
+        }
+
+        $coincidencias = $query->limit(2)->get();
+
+        return $coincidencias->count() === 1 ? $coincidencias->first() : null;
+    }
+
+    private function formatearCuentaPorCobrar(Cuota $cuota, bool $coincidencia): array
+    {
+        $montoPagado = $cuota->relationLoaded('pagos_cuota')
+            ? $cuota->pagos_cuota->where('estado_revision', 'aprobado')->sum('monto_pagado')
+            : $cuota->pagos_cuota()->where('estado_revision', 'aprobado')->sum('monto_pagado');
+
+        return [
+            'id' => $cuota->id,
+            'contrato_id' => $cuota->contrato_id,
+            'contrato_numero' => $cuota->contrato?->numero,
+            'cliente' => $cuota->contrato?->cliente?->razon_social
+                ?? $cuota->contrato?->cliente?->nombre_comercial,
+            'monto_total' => (float) $cuota->monto,
+            'monto_pagado' => round((float) $montoPagado, 2),
+            'monto_pendiente' => round(max(0, (float) $cuota->monto - (float) $montoPagado), 2),
+            'fecha_vencimiento' => $cuota->fecha_vencimiento?->format('Y-m-d'),
+            'fecha_pago' => $cuota->fecha_pago?->format('Y-m-d'),
+            'situacion' => $cuota->situacion,
+            'coincidencia_unica' => $coincidencia,
         ];
     }
 
