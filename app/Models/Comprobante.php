@@ -67,6 +67,10 @@ class Comprobante extends Model
 
     public function tieneCdrAceptado(): bool
     {
+        if (!in_array($this->estado, ['M', 'T', 'U'], true)) {
+            return false;
+        }
+
         $archivosZip = [];
 
         if ($this->zip_path && Storage::disk('local')->exists($this->zip_path)) {
@@ -82,7 +86,7 @@ class Comprobante extends Model
         }
 
         foreach ($archivosZip as $zip) {
-            if (CdrInspector::contieneAceptacion($zip, (string) $this->serie, (int) $this->correlativo)) {
+            if (CdrInspector::contieneCdr($zip, (string) $this->serie, (int) $this->correlativo)) {
                 return true;
             }
         }
