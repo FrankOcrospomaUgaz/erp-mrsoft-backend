@@ -28,6 +28,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('comprobantes/{id}/pdf', [App\Http\Controllers\ComprobanteController::class, 'pdf']);
     Route::get('comprobantes/{id}/download-xml', [App\Http\Controllers\ComprobanteController::class, 'downloadXml']);
     Route::get('comprobantes/{id}/download-cdr', [App\Http\Controllers\ComprobanteController::class, 'downloadCdr']);
+    Route::get('comprobantes/{id}/download-cdr-xml', [App\Http\Controllers\ComprobanteController::class, 'downloadCdrXml']);
     Route::get('comprobantes/{id}/download-zip', [App\Http\Controllers\ComprobanteController::class, 'downloadZip']);
     Route::apiResource('comprobantes', App\Http\Controllers\ComprobanteController::class)->only(['index', 'show']);
     Route::get('contratos/siguiente-numero', [App\Http\Controllers\ContratoController::class, 'siguienteNumero']);

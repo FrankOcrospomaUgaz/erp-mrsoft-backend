@@ -9,7 +9,9 @@ use App\Models\Comprobante;
 use App\Models\Cuota;
 use App\Models\Facturador;
 use App\Services\Facturacion\ComprobanteService;
+use App\Services\Facturacion\CdrInspector;
 use App\Services\Facturacion\FacturadorSyncService;
+use App\Services\Facturacion\SunatClient;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -19,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 use App\Services\WhatsAppService;
+use ZipArchive;
 
 class ComprobanteController extends Controller
 {
@@ -501,6 +504,71 @@ class ComprobanteController extends Controller
         return $this->downloadStoredFile($request, (int) $id, 'cdr_path', 'cdr-response.json');
     }
 
+    public function downloadCdrXml(Request $request, $id, SunatClient $sunatClient)
+    {
+        $comprobante = Comprobante::with('facturador')->find($id);
+
+        if (!$comprobante) {
+            return response()->json(['status' => 404, 'message' => 'Comprobante no encontrado'], 404);
+        }
+        if (!$this->canAccessComprobante($request, $comprobante)) {
+            return response()->json(['status' => 403, 'message' => 'No autorizado'], 403);
+        }
+        if (!in_array($comprobante->estado, ['M', 'T', 'U'], true)) {
+            return response()->json(['status' => 422, 'message' => 'El CDR solo está disponible para comprobantes aceptados por SUNAT.'], 422);
+        }
+
+        $zipBinary = null;
+        if ($comprobante->zip_path && Storage::disk('local')->exists($comprobante->zip_path)) {
+            $zipBinary = Storage::disk('local')->get($comprobante->zip_path);
+        } elseif (!empty($comprobante->sunat_response['fileZIPBASE64'])) {
+            $decoded = base64_decode((string) $comprobante->sunat_response['fileZIPBASE64'], true);
+            $zipBinary = $decoded === false ? null : $decoded;
+        }
+
+        $cdr = is_string($zipBinary)
+            ? $this->extraerCdrXml($zipBinary, $comprobante->serie, (int) $comprobante->correlativo)
+            : null;
+
+        if (!$cdr) {
+            if (!$comprobante->solicitud_facturador_id || !$comprobante->facturador) {
+                return response()->json([
+                    'status' => 404,
+                    'message' => 'No hay CDR guardado y falta el identificador o la configuración del facturador para recuperarlo.',
+                ], 404);
+            }
+
+            $respuesta = $sunatClient->descargarCdr($comprobante->facturador, (string) $comprobante->solicitud_facturador_id);
+            $zipBase64 = $respuesta['file_base64'] ?? null;
+            $zipBinary = is_string($zipBase64) ? base64_decode($zipBase64, true) : false;
+            if (!($respuesta['ok'] ?? false) || !is_string($zipBinary)) {
+                return response()->json([
+                    'status' => 404,
+                    'message' => $respuesta['mensaje'] ?? 'El facturador aún no tiene un CDR disponible para esta factura.',
+                ], 404);
+            }
+
+            $cdr = $this->extraerCdrXml($zipBinary, $comprobante->serie, (int) $comprobante->correlativo);
+            if (!$cdr) {
+                return response()->json(['status' => 404, 'message' => 'El ZIP devuelto no contiene el CDR de esta factura.'], 404);
+            }
+
+            $path = sprintf('facturacion/%s-%08d/sunat.zip', $comprobante->serie, $comprobante->correlativo);
+            Storage::disk('local')->put($path, $zipBinary);
+            $comprobante->update([
+                'zip_path' => $path,
+                'sunat_response' => array_merge($comprobante->sunat_response ?? [], ['fileZIPBASE64' => $zipBase64]),
+            ]);
+        }
+
+        $filename = $cdr['filename'] ?: sprintf('R-%s-%s-%s-%08d.xml', $comprobante->facturador?->ruc ?? 'SUNAT', $comprobante->tipo_documento === 'F' ? '01' : '03', $comprobante->serie, $comprobante->correlativo);
+
+        return response($cdr['content'], 200, [
+            'Content-Type' => 'application/xml; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . basename($filename) . '"',
+        ]);
+    }
+
     public function downloadZip(Request $request, $id)
     {
         return $this->downloadStoredFile($request, (int) $id, 'zip_path', 'respuesta-sunat.zip');
@@ -904,6 +972,48 @@ class ComprobanteController extends Controller
         }
 
         return Storage::disk('local')->download($comprobante->{$field}, $filename);
+    }
+
+    private function extraerCdrXml(string $zipBinary, string $serie, int $correlativo): ?array
+    {
+        if (!CdrInspector::contieneCdr($zipBinary, $serie, $correlativo) || !class_exists(ZipArchive::class)) {
+            return null;
+        }
+
+        $temporary = tmpfile();
+        if ($temporary === false) {
+            return null;
+        }
+
+        $metadata = stream_get_meta_data($temporary);
+        fwrite($temporary, $zipBinary);
+        fflush($temporary);
+        $zip = new ZipArchive();
+        if ($zip->open($metadata['uri']) !== true) {
+            fclose($temporary);
+            return null;
+        }
+
+        try {
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $entry = $zip->getNameIndex($index);
+                if (!is_string($entry)
+                    || strtolower(pathinfo($entry, PATHINFO_EXTENSION)) !== 'xml'
+                    || stripos(basename($entry), 'R-') !== 0) {
+                    continue;
+                }
+
+                $content = $zip->getFromIndex($index);
+                if (is_string($content)) {
+                    return ['content' => $content, 'filename' => basename($entry)];
+                }
+            }
+        } finally {
+            $zip->close();
+            fclose($temporary);
+        }
+
+        return null;
     }
 
     private function canAccessComprobante(Request $request, Comprobante $comprobante): bool
