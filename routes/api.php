@@ -109,6 +109,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('documentos-contrato/{documento}', [App\Http\Controllers\ContratoDocumentoController::class, 'destroy']);
         Route::post('cuotas/{cuota}/reenviar-factura', [App\Http\Controllers\CuotaController::class, 'reenviarFactura']);
         Route::post('cuotas/{cuota}/generar-factura', [App\Http\Controllers\CuotaController::class, 'generarFactura']);
+        Route::post('cuotas/{cuota}/revertir-pago', [App\Http\Controllers\CuotaController::class, 'revertirPago']);
         Route::apiResource('cuotas', App\Http\Controllers\CuotaController::class)->only(['store', 'update', 'destroy']);
         Route::apiResource('avisos-saas', App\Http\Controllers\AvisoSaasController::class);
     });

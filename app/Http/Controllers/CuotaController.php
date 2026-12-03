@@ -12,6 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use App\Http\Resources\CuotaResource;
 class CuotaController extends Controller
 {
@@ -260,6 +261,40 @@ class CuotaController extends Controller
                 'error' => $e->getMessage()
             ], 500);
         }
+    }
+
+    public function revertirPago(Cuota $cuota)
+    {
+        if (request()->user()?->cliente_id) {
+            return response()->json(['status' => 403, 'message' => 'No autorizado'], 403);
+        }
+
+        if ($cuota->situacion !== 'pagado') {
+            return response()->json(['status' => 422, 'message' => 'Solo se puede revertir una cuota pagada.'], 422);
+        }
+
+        $comprobantes = DB::transaction(function () use ($cuota) {
+            $cuota = Cuota::lockForUpdate()->findOrFail($cuota->id);
+            if ($cuota->situacion !== 'pagado') {
+                abort(422, 'Solo se puede revertir una cuota pagada.');
+            }
+
+            $pagos = $cuota->pagos_cuota()->lockForUpdate()->get();
+            $paths = $pagos->pluck('comprobante')->filter()->unique()->values()->all();
+            $pagos->each->delete();
+            $cuota->update(['situacion' => 'pendiente', 'fecha_pago' => null]);
+
+            return $paths;
+        });
+
+        foreach ($comprobantes as $path) {
+            Storage::disk('public')->delete($path);
+        }
+
+        return response()->json([
+            'status' => 200,
+            'message' => 'Pago revertido. La cuota quedó pendiente y se eliminaron sus comprobantes.',
+        ]);
     }
 
     public function reenviarFactura(Cuota $cuota, ComprobanteService $service)
