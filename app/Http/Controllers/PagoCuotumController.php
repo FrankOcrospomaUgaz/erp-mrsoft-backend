@@ -193,7 +193,13 @@ class PagoCuotumController extends Controller
 
     private function reviewUrl(PagosCuotum $pago): string
     {
-        return rtrim(env('CLIENT_APP_URL', config('app.url')), '/') . '/pagos-por-aprobar?pago=' . $pago->id;
+        $frontendUrl = rtrim((string) config('services.email_api.frontend_url'), '/');
+        $host = parse_url($frontendUrl, PHP_URL_HOST);
+        if (!$host || in_array(strtolower((string) $host), ['localhost', '127.0.0.1', '::1'], true)) {
+            $frontendUrl = 'https://erp-garzasoft.vercel.app';
+        }
+
+        return $frontendUrl . '/pagos-por-aprobar?pago=' . $pago->id;
     }
 
     private function notifyClientDecision(PagosCuotum $pago, bool $approved, ?string $comment): void
