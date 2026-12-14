@@ -42,6 +42,7 @@ class ComprobanteController extends Controller
         $search = $request->get('search');
         $perPage = (int) $request->get('per_page', 10);
         $clienteIds = $this->accessibleClienteIds($request);
+        $receptorDocuments = $this->accessibleReceptorDocuments($request);
 
         $query = Comprobante::with([
             'cliente.contactos_clientes',
@@ -52,8 +53,10 @@ class ComprobanteController extends Controller
             'cuota.pagos_cuota',
         ])
             ->latest()
-            ->when($clienteIds, fn ($query) => $query->where(function ($scope) use ($clienteIds) {
+            ->when($clienteIds, fn ($query) => $query->where(function ($scope) use ($clienteIds, $receptorDocuments) {
                 $scope->whereIn('cliente_id', $clienteIds)
+                    ->orWhereIn('receptor_documento', $receptorDocuments)
+                    ->orWhereHas('cliente', fn ($cliente) => $cliente->whereIn('ruc', $receptorDocuments))
                     ->orWhereHas('cuota.contrato', fn ($contrato) => $contrato->whereIn('cliente_id', $clienteIds));
             }))
             ->when($request->filled('fecha_inicio'), fn ($query) => $query->whereDate('fecha_emision', '>=', $request->input('fecha_inicio')))
@@ -1063,8 +1066,18 @@ class ComprobanteController extends Controller
     private function canAccessComprobante(Request $request, Comprobante $comprobante): bool
     {
         $clienteIds = $this->accessibleClienteIds($request);
+        $receptorDocument = preg_replace(
+            '/\D/',
+            '',
+            (string) ($comprobante->cliente?->ruc ?: $comprobante->receptor_documento)
+        );
+        $receptorDocuments = $this->accessibleReceptorDocuments($request);
 
         if (!$clienteIds || in_array((int) $comprobante->cliente_id, $clienteIds, true)) {
+            return true;
+        }
+
+        if ($receptorDocument !== '' && in_array($receptorDocument, $receptorDocuments, true)) {
             return true;
         }
 
@@ -1098,5 +1111,28 @@ class ComprobanteController extends Controller
         }
 
         return $ids;
+    }
+
+    /**
+     * RUC/DNI documents belonging to this portal account and its child clients.
+     * Free invoices can be issued without cliente_id, so the document number is
+     * also needed to list them and authorize their generated PDFs.
+     */
+    private function accessibleReceptorDocuments(Request $request): array
+    {
+        $clienteIds = $this->accessibleClienteIds($request);
+
+        if (!$clienteIds) {
+            return [];
+        }
+
+        return Cliente::query()
+            ->whereIn('id', $clienteIds)
+            ->pluck('ruc')
+            ->map(fn ($document) => preg_replace('/\D/', '', (string) $document))
+            ->filter(fn ($document) => $document !== '')
+            ->unique()
+            ->values()
+            ->all();
     }
 }
