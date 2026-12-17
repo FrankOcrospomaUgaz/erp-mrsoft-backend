@@ -766,21 +766,32 @@ class ContratoController extends Controller
 
         // Guardar a archivo temporal y descargar
         $objWriter = IOFactory::createWriter($phpWord, 'Word2007');
-        $tempDocx = tempnam(sys_get_temp_dir(), 'contrato_') . '.docx';
-        $objWriter->save($tempDocx);
+        // Use a real .docx path. PhpWord creates a ZIP package, so download the
+        // file directly instead of copying its binary contents into a response.
+        $tempDocxBase = tempnam(sys_get_temp_dir(), 'contrato_');
+        if ($tempDocxBase === false) {
+            foreach ($tempFilesToDelete as $file) {
+                @unlink($file);
+            }
+            throw new \RuntimeException('No se pudo crear el archivo temporal del contrato.');
+        }
+        @unlink($tempDocxBase);
+        $tempDocx = $tempDocxBase . '.docx';
 
-        // Limpiar imágenes temporales
-        foreach ($tempFilesToDelete as $file) {
-            @unlink($file);
+        try {
+            $objWriter->save($tempDocx);
+        } finally {
+            // PhpWord embeds these images in the generated document.
+            foreach ($tempFilesToDelete as $file) {
+                @unlink($file);
+            }
         }
 
-        $fileContent = file_get_contents($tempDocx);
-        @unlink($tempDocx);
-
-        return response($fileContent, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'Content-Disposition' => 'attachment; filename="contrato-' . $contrato->numero . '.docx"',
-        ]);
+        return response()->download(
+            $tempDocx,
+            'contrato-' . $contrato->numero . '.docx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
+        )->deleteFileAfterSend(true);
     }
 
     private function saveBase64ToTempFile(?string $dataUri): ?string
