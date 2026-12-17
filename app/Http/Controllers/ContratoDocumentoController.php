@@ -14,24 +14,41 @@ class ContratoDocumentoController extends Controller
     {
         $contract = Contrato::findOrFail($contrato);
         $this->ensureAccess($request, $contract);
+        $certificateDocument = $contract->documentos()
+            ->where('categoria', 'certificado_digital')
+            ->latest()
+            ->first();
 
         return response()->json([
             'status' => 200,
-            'data' => ['fecha_vencimiento' => $contract->certificado_fecha_vencimiento?->format('Y-m-d')],
+            'data' => [
+                'fecha_vencimiento' => $contract->certificado_fecha_vencimiento?->format('Y-m-d'),
+                'pin' => $contract->certificado_pin ?: $certificateDocument?->pin,
+            ],
         ]);
     }
 
     public function saveCertificateData(Request $request, $contrato)
     {
         $contract = Contrato::findOrFail($contrato);
-        $request->validate(['fecha_vencimiento' => ['required', 'date']]);
+        $this->ensureAccess($request, $contract);
+        $validated = $request->validate([
+            'fecha_vencimiento' => ['required', 'date'],
+            'pin' => ['nullable', 'string', 'max:255'],
+        ]);
         $contract->certificado_fecha_vencimiento = $request->input('fecha_vencimiento');
+        if (!empty($validated['pin'])) {
+            $contract->certificado_pin = $validated['pin'];
+        }
         $contract->save();
 
         return response()->json([
             'status' => 200,
-            'message' => 'Fecha de vencimiento guardada correctamente.',
-            'data' => ['fecha_vencimiento' => $contract->certificado_fecha_vencimiento?->format('Y-m-d')],
+            'message' => 'Fecha de vencimiento y PIN guardados correctamente.',
+            'data' => [
+                'fecha_vencimiento' => $contract->certificado_fecha_vencimiento?->format('Y-m-d'),
+                'pin' => $contract->certificado_pin,
+            ],
         ]);
     }
 
@@ -89,6 +106,7 @@ class ContratoDocumentoController extends Controller
 
         if ($request->input('categoria') === 'certificado_digital' && $request->filled('fecha_vencimiento')) {
             $contract->certificado_fecha_vencimiento = $request->input('fecha_vencimiento');
+            $contract->certificado_pin = $request->input('pin');
             $contract->save();
         }
 

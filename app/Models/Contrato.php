@@ -35,6 +35,7 @@ class Contrato extends Model
         'kuti_subscription_charge_time',
         'acta_variables',
         'certificado_fecha_vencimiento',
+        'certificado_pin',
     ];
 
     protected $casts = [
@@ -55,6 +56,7 @@ class Contrato extends Model
         'kuti_subscription_next_charge_at' => 'datetime',
         'acta_variables' => 'array',
         'certificado_fecha_vencimiento' => 'date',
+        'certificado_pin' => 'encrypted',
     ];
 
     public static array $rules = [
