@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpWord\PhpWord;
 use PhpOffice\PhpWord\IOFactory;
+use PhpOffice\PhpWord\Settings;
 use PhpOffice\PhpWord\SimpleType\Jc;
 use PhpOffice\PhpWord\SimpleType\JcTable;
 use PhpOffice\PhpWord\Style\ListItem;
@@ -780,6 +781,8 @@ class ContratoController extends Controller
         @unlink($tempDocxBase);
         $tempDocx = $tempDocxBase . '.docx';
 
+        $previousEscapingSetting = Settings::isOutputEscapingEnabled();
+        Settings::setOutputEscapingEnabled(true);
         try {
             $objWriter->save($tempDocx);
             $this->validateWordPackage($tempDocx);
@@ -787,6 +790,7 @@ class ContratoController extends Controller
             @unlink($tempDocx);
             throw $exception;
         } finally {
+            Settings::setOutputEscapingEnabled($previousEscapingSetting);
             // PhpWord embeds these images in the generated document.
             foreach ($tempFilesToDelete as $file) {
                 @unlink($file);
@@ -808,6 +812,7 @@ class ContratoController extends Controller
             throw new \RuntimeException('PhpWord generó un archivo DOCX inválido.');
         }
 
+        $previousLibxmlErrors = libxml_use_internal_errors(true);
         try {
             foreach (['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/_rels/document.xml.rels'] as $requiredPart) {
                 if ($zip->locateName($requiredPart) === false) {
@@ -828,6 +833,8 @@ class ContratoController extends Controller
                 }
             }
         } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousLibxmlErrors);
             $zip->close();
         }
     }
