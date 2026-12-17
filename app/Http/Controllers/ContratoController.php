@@ -785,6 +785,7 @@ class ContratoController extends Controller
         Settings::setOutputEscapingEnabled(true);
         try {
             $objWriter->save($tempDocx);
+            $this->escapeBareAmpersandsInWordPackage($tempDocx);
             $this->validateWordPackage($tempDocx);
         } catch (\Throwable $exception) {
             @unlink($tempDocx);
@@ -805,6 +806,40 @@ class ContratoController extends Controller
     }
 
     /** Ensure the generated download is a complete, well-formed Office Open XML package. */
+    private function escapeBareAmpersandsInWordPackage(string $path): void
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::CREATE) !== true) {
+            throw new \RuntimeException('No se pudo revisar el archivo DOCX generado.');
+        }
+
+        try {
+            $xmlParts = [];
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $name = $zip->getNameIndex($index);
+                if (is_string($name) && (str_ends_with($name, '.xml') || str_ends_with($name, '.rels'))) {
+                    $xmlParts[] = $name;
+                }
+            }
+
+            foreach ($xmlParts as $name) {
+                $xml = $zip->getFromName($name);
+                if (!is_string($xml)) {
+                    throw new \RuntimeException('No se pudo leer una parte XML del DOCX generado.');
+                }
+
+                // Repair raw user text such as "Rosas & Asociados" while preserving
+                // XML's five predefined entities and numeric character references.
+                $fixedXml = preg_replace('/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9A-Fa-f]+;)/', '&amp;', $xml);
+                if (!is_string($fixedXml) || ($fixedXml !== $xml && !$zip->addFromString($name, $fixedXml))) {
+                    throw new \RuntimeException('No se pudo corregir el XML del DOCX generado.');
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
     private function validateWordPackage(string $path): void
     {
         $zip = new \ZipArchive();
