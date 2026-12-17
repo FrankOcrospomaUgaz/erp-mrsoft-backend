@@ -389,13 +389,14 @@ class ContratoController extends Controller
         $direccionEmisor = 'Nicolás La Torre 126 - Urb. Magisterial - Chiclayo - Lambayeque';
         $representanteEmisor = 'AMPUERO PASCO GILBERTO MARTIN';
         $dniRepresentanteEmisor = '16734323';
-        $nombreCliente = strtoupper($cliente->razon_social ?? $empresaCliente->razon_social ?? $cliente->nombre_comercial ?? $empresaCliente->nombre_comercial ?? 'CLIENTE');
-        $rucCliente = $cliente->ruc ?: ($empresaCliente->ruc ?? 'N/D');
-        $representanteCliente = strtoupper($cliente->dueno_nombre ?? $empresaCliente->dueno_nombre ?? 'SIN REPRESENTANTE');
-        $dniCliente = $cliente->contactos_clientes[0]->dni ?? $empresaCliente->contactos_clientes[0]->dni ?? 'N/D';
+        $nombreCliente = $this->cleanWordText(strtoupper($cliente->razon_social ?? $empresaCliente->razon_social ?? $cliente->nombre_comercial ?? $empresaCliente->nombre_comercial ?? 'CLIENTE'));
+        $rucCliente = $this->cleanWordText((string) ($cliente->ruc ?: ($empresaCliente->ruc ?? 'N/D')));
+        $representanteCliente = $this->cleanWordText(strtoupper($cliente->dueno_nombre ?? $empresaCliente->dueno_nombre ?? 'SIN REPRESENTANTE'));
+        $dniCliente = $this->cleanWordText((string) ($cliente->contactos_clientes[0]->dni ?? $empresaCliente->contactos_clientes[0]->dni ?? 'N/D'));
+        $numeroContratoWord = $this->cleanWordText((string) $contrato->numero);
 
         $tipoContratoDesc = $this->resolveContractTypeDescription($contrato->tipo_contrato);
-        $productoPrincipalRaw = $modulosAgrupados->first()['producto'] ?? strtoupper($tipoContratoDesc ?? 'GESREST');
+        $productoPrincipalRaw = $this->cleanWordText((string) ($modulosAgrupados->first()['producto'] ?? strtoupper($tipoContratoDesc ?? 'GESREST')));
         $productoKey = strtolower($productoPrincipalRaw);
         if (str_contains($productoKey, 'gesrest')) {
             $productoKey = 'gesrest';
@@ -506,7 +507,7 @@ class ContratoController extends Controller
         $fNormal = [];
 
         // Encabezado
-        $section->addText('CONTRATO N° ' . $contrato->numero, $fTitle, $pCenter);
+        $section->addText('CONTRATO N° ' . $numeroContratoWord, $fTitle, $pCenter);
         $section->addText('CONTRATO DEL SERVICIO DE ARRENDAMIENTO DE LA PLATAFORMA DE SOFTWARE PARA', $fTitleUnderline, $pCenter);
         $section->addText(strtoupper($servicioCompleto), $fTitleUnderline, $pCenter);
         $section->addTextBreak(1);
@@ -571,9 +572,9 @@ class ContratoController extends Controller
 
         if ($contrato->contratoProductoModulos && $contrato->contratoProductoModulos->count() > 0) {
             foreach ($contrato->contratoProductoModulos as $itemModulo) {
-                $prodNombre = strtoupper($itemModulo->producto?->nombre ?? '');
-                $modNombre = $itemModulo->modulo?->nombre ?? '';
-                $modDescContrato = $itemModulo->modulo?->descripcion_contrato;
+                $prodNombre = $this->cleanWordText(strtoupper($itemModulo->producto?->nombre ?? ''));
+                $modNombre = $this->cleanWordText($itemModulo->modulo?->nombre ?? '');
+                $modDescContrato = $this->cleanWordText($itemModulo->modulo?->descripcion_contrato ?? '');
                 $periodoStr = strtoupper($periodicidadPago === 'anual' ? 'ANUAL' : 'MENSUAL');
 
                 if (!empty($modDescContrato)) {
@@ -615,7 +616,8 @@ class ContratoController extends Controller
         $pCl2->addText('.');
 
         foreach ($contrato->contratoProductoModulos as $item) {
-            $section->addListItem('Módulo ' . ($item->modulo?->nombre ?? 'Servicio'), 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
+            $moduleName = $this->cleanWordText($item->modulo?->nombre ?? 'Servicio');
+            $section->addListItem('Módulo ' . $moduleName, 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
         }
 
         // CLÁUSULA TERCERA
@@ -780,6 +782,10 @@ class ContratoController extends Controller
 
         try {
             $objWriter->save($tempDocx);
+            $this->validateWordPackage($tempDocx);
+        } catch (\Throwable $exception) {
+            @unlink($tempDocx);
+            throw $exception;
         } finally {
             // PhpWord embeds these images in the generated document.
             foreach ($tempFilesToDelete as $file) {
@@ -789,35 +795,112 @@ class ContratoController extends Controller
 
         return response()->download(
             $tempDocx,
-            'contrato-' . $contrato->numero . '.docx',
+            'contrato-' . $numeroContratoWord . '.docx',
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
         )->deleteFileAfterSend(true);
     }
 
+    /** Ensure the generated download is a complete, well-formed Office Open XML package. */
+    private function validateWordPackage(string $path): void
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::CHECKCONS) !== true) {
+            throw new \RuntimeException('PhpWord generó un archivo DOCX inválido.');
+        }
+
+        try {
+            foreach (['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/_rels/document.xml.rels'] as $requiredPart) {
+                if ($zip->locateName($requiredPart) === false) {
+                    throw new \RuntimeException('El DOCX generado está incompleto.');
+                }
+            }
+
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $name = $zip->getNameIndex($index);
+                if (!is_string($name) || !(str_ends_with($name, '.xml') || str_ends_with($name, '.rels'))) {
+                    continue;
+                }
+
+                $xml = $zip->getFromIndex($index);
+                $document = new \DOMDocument();
+                if (!is_string($xml) || !$document->loadXML($xml, LIBXML_NONET)) {
+                    throw new \RuntimeException('El DOCX contiene XML inválido y no se puede abrir en Word.');
+                }
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /** Remove characters that are not legal in XML 1.0 before adding database text to Word. */
+    private function cleanWordText(?string $value): string
+    {
+        $value = iconv('UTF-8', 'UTF-8//IGNORE', $value ?? '') ?: '';
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $value) ?? '';
+    }
+
     private function saveBase64ToTempFile(?string $dataUri): ?string
     {
-        if (!$dataUri) return null;
-        if (preg_match('/^data:image\/(\w+);base64,/', $dataUri, $type)) {
-            $data = substr($dataUri, strpos($dataUri, ',') + 1);
-            $type = strtolower($type[1]);
-            if (!in_array($type, ['jpg', 'jpeg', 'gif', 'png'])) {
-                $type = 'png';
-            }
-            $data = base64_decode($data);
-            if ($data === false) return null;
-
-            $tempFile = tempnam(sys_get_temp_dir(), 'sig_') . '.' . $type;
-            file_put_contents($tempFile, $data);
-            return $tempFile;
-        } elseif (filter_var($dataUri, FILTER_VALIDATE_URL)) {
-            $content = @file_get_contents($dataUri);
-            if ($content) {
-                $tempFile = tempnam(sys_get_temp_dir(), 'sig_') . '.png';
-                file_put_contents($tempFile, $content);
-                return $tempFile;
-            }
+        if (!$dataUri) {
+            return null;
         }
+
+        if (preg_match('/^data:image\/(?:png|jpe?g|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $dataUri, $matches)) {
+            $data = base64_decode($matches[1], true);
+            return $data === false ? null : $this->saveWordImage($data);
+        }
+
+        if (filter_var($dataUri, FILTER_VALIDATE_URL)) {
+            $content = @file_get_contents($dataUri);
+            return $content === false ? null : $this->saveWordImage($content);
+        }
+
         return null;
+    }
+
+    /** Save supported signature image formats with a matching file extension. */
+    private function saveWordImage(string $data): ?string
+    {
+        $imageInfo = @getimagesizefromstring($data);
+        if (!$imageInfo) {
+            return null;
+        }
+
+        $extension = match ($imageInfo[2]) {
+            IMAGETYPE_JPEG => 'jpg',
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_GIF => 'gif',
+            IMAGETYPE_WEBP => 'png',
+            default => null,
+        };
+        if (!$extension) {
+            return null;
+        }
+
+        if ($imageInfo[2] === IMAGETYPE_WEBP) {
+            $image = @imagecreatefromstring($data);
+            if (!$image) {
+                return null;
+            }
+            ob_start();
+            imagepng($image);
+            $data = (string) ob_get_clean();
+            imagedestroy($image);
+        }
+
+        $basePath = tempnam(sys_get_temp_dir(), 'sig_');
+        if ($basePath === false) {
+            return null;
+        }
+        @unlink($basePath);
+        $tempPath = $basePath . '.' . $extension;
+
+        if (file_put_contents($tempPath, $data, LOCK_EX) === false) {
+            @unlink($tempPath);
+            return null;
+        }
+
+        return $tempPath;
     }
 
     public function guardarFirmas(Request $request, $id)
