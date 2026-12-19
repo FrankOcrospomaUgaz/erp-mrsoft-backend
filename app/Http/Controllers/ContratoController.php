@@ -392,8 +392,17 @@ class ContratoController extends Controller
         $dniRepresentanteEmisor = '16734323';
         $nombreCliente = $this->cleanWordText(strtoupper($cliente->razon_social ?? $empresaCliente->razon_social ?? $cliente->nombre_comercial ?? $empresaCliente->nombre_comercial ?? 'CLIENTE'));
         $rucCliente = $this->cleanWordText((string) ($cliente->ruc ?: ($empresaCliente->ruc ?? 'N/D')));
-        $representanteCliente = $this->cleanWordText(strtoupper($cliente->dueno_nombre ?? $empresaCliente->dueno_nombre ?? 'SIN REPRESENTANTE'));
-        $dniCliente = $this->cleanWordText((string) ($cliente->contactos_clientes[0]->dni ?? $empresaCliente->contactos_clientes[0]->dni ?? 'N/D'));
+        $contactosCliente = $cliente->contactos_clientes;
+        $contactosEmpresa = $empresaCliente->contactos_clientes;
+        $representanteContacto = $contactosCliente->firstWhere('es_dueno', true)
+            ?? $contactosCliente->first()
+            ?? $contactosEmpresa->firstWhere('es_dueno', true)
+            ?? $contactosEmpresa->first();
+        $nombreRepresentanteCliente = $cliente->representante_nombre
+            ?: ($cliente->dueno_nombre ?: ($empresaCliente->representante_nombre
+                ?: ($empresaCliente->dueno_nombre ?: ($representanteContacto->nombre ?? 'SIN REPRESENTANTE'))));
+        $representanteCliente = $this->cleanWordText(strtoupper($nombreRepresentanteCliente));
+        $dniCliente = $this->cleanWordText((string) ($representanteContacto->dni ?? 'N/D'));
         $numeroContratoWord = $this->cleanWordText((string) $contrato->numero);
 
         $tipoContratoDesc = $this->resolveContractTypeDescription($contrato->tipo_contrato);
@@ -556,9 +565,9 @@ class ContratoController extends Controller
         ];
         $table = $section->addTable($tableStyle);
         $table->addRow(280);
-        $table->addCell(800)->addText('Item', $fBold, ['alignment' => Jc::CENTER]);
+        $table->addCell(800)->addText('Ítem', $fBold, ['alignment' => Jc::CENTER]);
         $table->addCell(4600)->addText('Descripción', $fBold, ['alignment' => Jc::CENTER]);
-        $table->addCell(1400)->addText('P.Unitario', $fBold, ['alignment' => Jc::CENTER]);
+        $table->addCell(1400)->addText('P. Unitario', $fBold, ['alignment' => Jc::CENTER]);
         $table->addCell(1000)->addText('Cantidad', $fBold, ['alignment' => Jc::CENTER]);
         $table->addCell(1400)->addText('Total', $fBold, ['alignment' => Jc::CENTER]);
 
@@ -701,7 +710,7 @@ class ContratoController extends Controller
         $section->addListItem('Ofrecer un nivel de atención de servicio ante fallas, no mayor a cuarenta y ocho (48) horas de reportado el incidente, en horario de lunes a sábado de 09:00 a 18:00 horas.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
         $section->addListItem('Poner a disposición del cliente la URL ' . $urlPlataforma . ' para uso de la plataforma de software para ' . $servicioCompleto . '.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
         $section->addListItem('Poner a disposición del cliente la URL https://comprobante-e.com para consulta de sus clientes de los comprobantes electrónicos de venta emitidos y consulta del contador en rango de fechas.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
-        $section->addListItem('Almacenar en su servidor los datos resultado del uso de la plataforma de software para ' . $servicioCompleto . ' por el plazo de duración de este contrato.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
+        $section->addListItem('Almacenar en su servidor los datos resultados del uso de la plataforma de software para ' . $servicioCompleto . ' por el plazo de duración de este contrato.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 20]);
         $section->addListItem('Cuando EL CLIENTE tenga retraso en el pago, EL ARRENDADOR puede suspender el servicio, sin perjuicio de aplicar las penalidades que correspondan.', 0, $fNormal, ['listType' => ListItem::TYPE_BULLET_FILLED], ['spaceAfter' => 40]);
 
         $pCl8_2 = $section->addTextRun($pJustify);
@@ -726,12 +735,12 @@ class ContratoController extends Controller
         $pCl10->addText('EL CLIENTE', $fBold);
         $pCl10->addText(' en o para la ejecución del contrato o que por su propia naturaleza deba ser tratada como tal. Se excluye de la categoría de información confidencial toda aquella información que sea divulgada por EL CLIENTE, aquella que haya de ser revelada de acuerdo con las leyes o con una resolución judicial o acto de autoridad competente. Este deber se mantendrá aún con posterioridad a la finalización del servicio.');
 
-        // CLÁUSULA DÉCIMO PRIMERA
-        $section->addText('CLÁUSULA DÉCIMO PRIMERA: MARCO LEGAL DEL CONTRATO', $fClauseTitle, ['spaceBefore' => 120, 'spaceAfter' => 40]);
+        // CLÁUSULA DÉCIMOPRIMERA
+        $section->addText('CLÁUSULA DÉCIMOPRIMERA: MARCO LEGAL DEL CONTRATO', $fClauseTitle, ['spaceBefore' => 120, 'spaceAfter' => 40]);
         $section->addText('Solo en lo no previsto en este contrato y demás normativa especial que resulte aplicable, se utilizarán las disposiciones pertinentes del Código Civil vigente y demás normas concordantes.', $fNormal, $pJustify);
 
-        // CLÁUSULA DÉCIMO SEGUNDA
-        $section->addText('CLÁUSULA DÉCIMO SEGUNDA: SOLUCIÓN DE CONTROVERSIAS', $fClauseTitle, ['spaceBefore' => 120, 'spaceAfter' => 40]);
+        // CLÁUSULA DÉCIMOSEGUNDA
+        $section->addText('CLÁUSULA DÉCIMOSEGUNDA: SOLUCIÓN DE CONTROVERSIAS', $fClauseTitle, ['spaceBefore' => 120, 'spaceAfter' => 40]);
         $section->addText('Todos los conflictos que se deriven de la ejecución e interpretación del presente contrato, incluidos los que se refieran a su nulidad e invalidez, serán resueltos de manera definitiva e inapelable mediante arbitraje de derecho.', $fNormal, $pJustify);
         $section->addText('Facultativamente, cualquiera de las partes podrá someter a conciliación la referida controversia, sin perjuicio de recurrir al arbitraje en caso no se llegue a un acuerdo entre ambas.', $fNormal, $pJustify);
         $section->addText('De acuerdo con la cotización, las partes lo firman por duplicado en señal de conformidad en la ciudad de Chiclayo a los ' . $fechaContrato->format('d') . ' días del mes de ' . $fechaFirmaMes . ' del ' . $fechaContrato->format('Y') . '.', $fNormal, $pJustify);
@@ -739,7 +748,7 @@ class ContratoController extends Controller
         // Firmas
         $section->addTextBreak(2);
         $sigTable = $section->addTable(['alignment' => JcTable::CENTER, 'borderSize' => 0]);
-        $sigTable->addRow(2600, ['cantSplit' => true]);
+        $sigTable->addRow(3400, ['cantSplit' => true]);
 
         $tempFilesToDelete = [];
 
@@ -753,6 +762,8 @@ class ContratoController extends Controller
             }
         }
         $cellArrendador->addText('______________________________', $fNormal, ['alignment' => Jc::CENTER]);
+        $cellArrendador->addText($representanteEmisor, $fBold, ['alignment' => Jc::CENTER]);
+        $cellArrendador->addText('DNI: ' . $dniRepresentanteEmisor, $fNormal, ['alignment' => Jc::CENTER]);
         $cellArrendador->addText('EL ARRENDADOR', $fBold, ['alignment' => Jc::CENTER]);
 
         // Celda Cliente
@@ -765,6 +776,8 @@ class ContratoController extends Controller
             }
         }
         $cellCliente->addText('______________________________', $fNormal, ['alignment' => Jc::CENTER]);
+        $cellCliente->addText($representanteCliente, $fBold, ['alignment' => Jc::CENTER]);
+        $cellCliente->addText('DNI: ' . $dniCliente, $fNormal, ['alignment' => Jc::CENTER]);
         $cellCliente->addText('EL CLIENTE', $fBold, ['alignment' => Jc::CENTER]);
 
         // Guardar a archivo temporal y descargar
