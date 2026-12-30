@@ -44,9 +44,13 @@
         .footer-number { margin-top: 7px; font-size: 10px; }
         .footer { padding-left: 5px; }
         .qr-code { display: block; width: 80px; height: 80px; margin-top: 7px; }
+        .simulation-banner { border: 2px solid #b91c1c; color: #b91c1c; font-size: 13px; font-weight: bold; margin-bottom: 10px; padding: 7px; text-align: center; }
     </style>
 </head>
 <body>
+@if(!empty($simulacion))
+    <div class="simulation-banner">SIMULACIÓN · NO EMITIDA A SUNAT</div>
+@endif
 @php
     $detalles = $comprobante->detalles ?? collect();
     $gravada = $detalles->where('tipo_igv', '10')->sum('subtotal');

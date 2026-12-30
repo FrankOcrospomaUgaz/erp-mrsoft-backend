@@ -7,6 +7,7 @@ use App\Models\Comprobante;
 use App\Models\Cuota;
 use App\Models\Cliente;
 use App\Models\Facturador;
+use App\Models\ComprobanteDetalle;
 use App\Services\Facturacion\ComprobanteService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -358,6 +359,119 @@ class CuotaController extends Controller
                     'razon_social' => $facturador?->razon_social,
                 ]
             ]
+        ]);
+    }
+
+    public function previewFacturaPdf(Request $request, Cuota $cuota, ComprobanteController $comprobantes)
+    {
+        if ($request->user()?->cliente_id) {
+            return response()->json(['status' => 403, 'message' => 'No autorizado'], 403);
+        }
+
+        $validated = $request->validate([
+            'serie' => ['nullable', 'string', 'size:4', 'regex:/^F\d{3}$/i'],
+        ]);
+        $cuota->load([
+            'contrato.cliente.contactos_clientes',
+            'contrato.cliente.parent_cliente.contactos_clientes',
+            'contrato.cliente.parent_cliente.parent_cliente.contactos_clientes',
+            'contrato.contratoProductoModulos.producto.modulos',
+            'contrato.contratoProductoModulos.modulo',
+        ]);
+        $contrato = $cuota->contrato;
+        $cliente = $contrato?->cliente;
+
+        if (!$contrato || !$cliente) {
+            return response()->json(['status' => 422, 'message' => 'La cuota no tiene un cliente y contrato válidos.'], 422);
+        }
+        if ($contrato->noDebeFacturarse()) {
+            return response()->json(['status' => 422, 'message' => 'Este contrato está marcado como No facturado.'], 422);
+        }
+
+        $serie = strtoupper($validated['serie'] ?? 'F010');
+        $facturador = Facturador::where('activo', true)->latest()->first() ?? Facturador::latest()->first();
+        if (!$facturador) {
+            return response()->json(['status' => 422, 'message' => 'Configura un emisor antes de previsualizar la factura.'], 422);
+        }
+
+        $fechaPeriodo = Carbon::parse($cuota->fecha_vencimiento)->locale('es');
+        $nombreMes = mb_strtoupper($fechaPeriodo->translatedFormat('F'), 'UTF-8');
+        $anio = $fechaPeriodo->format('Y');
+        $periodo = "{$nombreMes} {$anio}";
+        $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
+        $detalles = $contrato->contratoProductoModulos
+            ->filter(fn ($item) => (float) $item->precio > 0)
+            ->map(function ($item) use ($periodo, $periodicidad, $nombreMes, $anio) {
+                $nombreModulo = $item->modulo?->nombre ?: $item->producto?->nombre ?: 'MÓDULO ' . $item->modulo_id;
+                $moduloActual = $item->producto?->modulos?->first(
+                    fn ($modulo) => mb_strtolower(trim($modulo->nombre)) === mb_strtolower(trim((string) $item->modulo?->nombre))
+                );
+                $descripcionPorDefecto = sprintf(
+                    'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
+                    $periodicidad,
+                    mb_strtoupper($periodo, 'UTF-8'),
+                    mb_strtoupper($nombreModulo, 'UTF-8')
+                );
+                $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
+                    ?: trim((string) ($moduloActual?->descripcion_comprobante ?? ''))
+                    ?: $descripcionPorDefecto;
+                return [
+                    'producto_id' => $item->producto_id,
+                    'modulo_id' => $item->modulo_id,
+                    'descripcion' => str_ireplace(['{MES}', '{AÑO}', '{ANIO}'], [$nombreMes, $anio, $anio], $plantilla),
+                    'cantidad' => 1,
+                    'precio_unitario' => (float) $item->precio,
+                    'tipo_igv' => '10',
+                    'unidad' => 'NIU',
+                ];
+            })->values()->all();
+
+        if (!$detalles) {
+            $detalles = [[
+                'descripcion' => sprintf('Cuota del contrato %s - vencimiento %s', $contrato->numero, $cuota->fecha_vencimiento?->format('d/m/Y')),
+                'cantidad' => 1,
+                'precio_unitario' => (float) $cuota->monto,
+                'tipo_igv' => '10',
+                'unidad' => 'NIU',
+            ]];
+        }
+
+        $porcentajeIgv = (float) ($facturador->porcentaje_igv ?: 18);
+        $lineas = array_map(function (array $detalle) use ($porcentajeIgv) {
+            $total = round($detalle['cantidad'] * $detalle['precio_unitario'], 2);
+            $subtotal = round($total / (1 + $porcentajeIgv / 100), 2);
+            return new ComprobanteDetalle($detalle + [
+                'subtotal' => $subtotal,
+                'igv' => round($total - $subtotal, 2),
+                'total' => $total,
+            ]);
+        }, $detalles);
+        $total = round(array_sum(array_map(fn ($linea) => (float) $linea->total, $lineas)), 2);
+        $correlativo = (int) Comprobante::withTrashed()->where('serie', $serie)->max('correlativo') + 1;
+        $comprobante = new Comprobante([
+            'cliente_id' => $cliente->id,
+            'contrato_id' => $contrato->id,
+            'cuota_id' => $cuota->id,
+            'tipo_documento' => 'F',
+            'serie' => $serie,
+            'correlativo' => $correlativo,
+            'moneda' => 'PEN',
+            'forma_pago' => 'C',
+            'fecha_emision' => now(config('facturacion.timezone', 'America/Lima'))->toDateString(),
+            'hora_emision' => now(config('facturacion.timezone', 'America/Lima'))->format('H:i:s'),
+            'subtotal' => round(array_sum(array_map(fn ($linea) => (float) $linea->subtotal, $lineas)), 2),
+            'igv' => round(array_sum(array_map(fn ($linea) => (float) $linea->igv, $lineas)), 2),
+            'total' => $total,
+            'estado' => 'E',
+        ]);
+        $comprobante->setRelation('cliente', $cliente);
+        $comprobante->setRelation('detalles', new \Illuminate\Database\Eloquent\Collection($lineas));
+        $comprobante->setRelation('facturador', $facturador);
+
+        $pdfContent = $comprobantes->generarPdfBinary($comprobante, true);
+        return response($pdfContent, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="simulacion-' . $serie . '-' . str_pad((string) $correlativo, 8, '0', STR_PAD_LEFT) . '.pdf"',
         ]);
     }
 

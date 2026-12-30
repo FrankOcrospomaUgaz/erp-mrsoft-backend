@@ -676,7 +676,7 @@ class ComprobanteController extends Controller
         ]);
     }
 
-    public function generarPdfBinary(Comprobante $comprobante): string
+    public function generarPdfBinary(Comprobante $comprobante, bool $simulacion = false): string
     {
         $facturador = $comprobante->facturador
             ?? Facturador::where('activo', true)->latest()->first()
@@ -716,7 +716,7 @@ class ComprobanteController extends Controller
             '',
         ]);
         $qrCodeDataUri = null;
-        if ($rucEmisor !== '') {
+        if ($rucEmisor !== '' && !$simulacion) {
             try {
                 $renderer = new \BaconQrCode\Renderer\GDLibRenderer(160, 1, 'png');
                 $qrPng = (new \BaconQrCode\Writer($renderer))->writeString($qrPayload);
@@ -745,6 +745,7 @@ class ComprobanteController extends Controller
             'importeEnLetras' => $this->importeEnLetras($comprobante),
             'qrCodeDataUri' => $qrCodeDataUri,
             'logoDataUri' => $logoDataUri,
+            'simulacion' => $simulacion,
         ])->setPaper('a4');
 
         return $pdf->output();
