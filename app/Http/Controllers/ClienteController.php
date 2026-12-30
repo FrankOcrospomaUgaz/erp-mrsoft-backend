@@ -694,7 +694,8 @@ class ClienteController extends Controller
             'contacto.nombre.required' => 'El nombre completo del contacto es obligatorio.',
         ]);
 
-        $validator->after(function ($validator) use ($data, $tipo) {
+        $validator->after(function ($validator) use ($data, $tipo, $clienteId) {
+            $this->validateDuplicateLocal($data, $tipo, $validator, '', $clienteId);
             if ($tipo === 'local' && empty($data['tipos_local'])) {
                 $validator->errors()->add('tipos_local', 'Debe seleccionar al menos un tipo para el local.');
             }
@@ -702,6 +703,37 @@ class ClienteController extends Controller
         });
 
         return $validator;
+    }
+
+    /**
+     * Locales may share a RUC when they are distinct branches, but the same
+     * local (same RUC and commercial name) must not be registered twice.
+     */
+    private function validateDuplicateLocal(array $data, ?string $tipo, $validator, string $pathPrefix, ?int $ignoreId = null): void
+    {
+        $tipo = $this->normalizeTipo($tipo);
+        $ruc = trim((string) ($data['ruc'] ?? ''));
+        $nombre = trim((string) ($data['nombre_comercial'] ?? ''));
+
+        if ($tipo === 'local' && $ruc !== '' && $nombre !== '') {
+            $exists = Cliente::query()
+                ->where('tipo', 'local')
+                ->where('ruc', $ruc)
+                ->whereRaw('LOWER(TRIM(nombre_comercial)) = ?', [mb_strtolower($nombre)])
+                ->whereNull('deleted_at')
+                ->when($ignoreId, fn ($query) => $query->where('id', '!=', $ignoreId))
+                ->exists();
+
+            if ($exists) {
+                $field = $pathPrefix === '' ? 'ruc' : "{$pathPrefix}.ruc";
+                $validator->errors()->add($field, 'Ya existe un local con este RUC y nombre comercial.');
+            }
+        }
+
+        foreach ($data['hijos'] ?? [] as $index => $child) {
+            $childPath = $pathPrefix === '' ? "hijos.{$index}" : "{$pathPrefix}.hijos.{$index}";
+            $this->validateDuplicateLocal($child, $child['tipo'] ?? null, $validator, $childPath);
+        }
     }
 
     private function prepareClientePayload(Request $request): array
