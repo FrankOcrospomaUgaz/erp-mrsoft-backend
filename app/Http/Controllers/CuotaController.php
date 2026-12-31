@@ -201,6 +201,32 @@ class CuotaController extends Controller
             return response()->json(['status' => 403, 'message' => 'No autorizado'], 403);
         }
 
+        if ($request->exists('monto')) {
+            if ($cuota->situacion !== 'pendiente') {
+                return response()->json(['status' => 422, 'message' => 'Solo se puede cambiar el monto de una cuota pendiente.'], 422);
+            }
+            if ($cuota->pagos_cuota()->exists()) {
+                return response()->json(['status' => 422, 'message' => 'No se puede cambiar el monto porque esta cuota ya tiene pagos registrados.'], 422);
+            }
+            if (Comprobante::withTrashed()->where('cuota_id', $cuota->id)->exists()) {
+                return response()->json(['status' => 422, 'message' => 'No se puede cambiar el monto porque esta cuota ya tiene una factura asociada.'], 422);
+            }
+
+            $validator = Validator::make($request->only('monto'), [
+                'monto' => ['required', 'numeric', 'gt:0'],
+            ]);
+            if ($validator->fails()) {
+                return response()->json(['status' => 422, 'errors' => $validator->errors()], 422);
+            }
+
+            $cuota->update(['monto' => $validator->validated()['monto']]);
+            return response()->json([
+                'status' => 200,
+                'message' => 'Monto de la cuota actualizado correctamente.',
+                'data' => $cuota->load(['contrato']),
+            ]);
+        }
+
         $validator = Validator::make($request->all(), [
             'contrato_id' => 'exists:contratos,id',
             'monto' => 'numeric',
