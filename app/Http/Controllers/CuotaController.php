@@ -420,47 +420,12 @@ class CuotaController extends Controller
             return response()->json(['status' => 422, 'message' => 'Configura un emisor antes de previsualizar la factura.'], 422);
         }
 
-        $fechaPeriodo = Carbon::parse($cuota->fecha_vencimiento)->locale('es');
-        $nombreMes = mb_strtoupper($fechaPeriodo->translatedFormat('F'), 'UTF-8');
-        $anio = $fechaPeriodo->format('Y');
-        $periodo = "{$nombreMes} {$anio}";
-        $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
-        $detalles = $contrato->contratoProductoModulos
-            ->filter(fn ($item) => (float) $item->precio > 0)
-            ->map(function ($item) use ($periodo, $periodicidad, $nombreMes, $anio) {
-                $nombreModulo = $item->modulo?->nombre ?: $item->producto?->nombre ?: 'MÓDULO ' . $item->modulo_id;
-                $moduloActual = $item->producto?->modulos?->first(
-                    fn ($modulo) => mb_strtolower(trim($modulo->nombre)) === mb_strtolower(trim((string) $item->modulo?->nombre))
-                );
-                $descripcionPorDefecto = sprintf(
-                    'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
-                    $periodicidad,
-                    mb_strtoupper($periodo, 'UTF-8'),
-                    mb_strtoupper($nombreModulo, 'UTF-8')
-                );
-                $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
-                    ?: trim((string) ($moduloActual?->descripcion_comprobante ?? ''))
-                    ?: $descripcionPorDefecto;
-                return [
-                    'producto_id' => $item->producto_id,
-                    'modulo_id' => $item->modulo_id,
-                    'descripcion' => str_ireplace(['{MES}', '{AÑO}', '{ANIO}'], [$nombreMes, $anio, $anio], $plantilla),
-                    'cantidad' => 1,
-                    'precio_unitario' => (float) $item->precio,
-                    'tipo_igv' => '10',
-                    'unidad' => 'NIU',
-                ];
-            })->values()->all();
-
-        if (!$detalles) {
-            $detalles = [[
-                'descripcion' => sprintf('Cuota del contrato %s - vencimiento %s', $contrato->numero, $cuota->fecha_vencimiento?->format('d/m/Y')),
-                'cantidad' => 1,
-                'precio_unitario' => (float) $cuota->monto,
-                'tipo_igv' => '10',
-                'unidad' => 'NIU',
-            ]];
-        }
+        $descripcionCuota = sprintf(
+            'Cuota del contrato %s - vencimiento %s',
+            $contrato->numero,
+            optional($cuota->fecha_vencimiento)->format('d/m/Y')
+        );
+        $detalles = $this->detallesFacturaCuota($cuota, [], $descripcionCuota);
 
         $porcentajeIgv = (float) ($facturador->porcentaje_igv ?: 18);
         $lineas = array_map(function (array $detalle) use ($porcentajeIgv) {
@@ -499,6 +464,69 @@ class CuotaController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="simulacion-' . $serie . '-' . str_pad((string) $correlativo, 8, '0', STR_PAD_LEFT) . '.pdf"',
         ]);
+    }
+
+    private function detallesFacturaCuota(Cuota $cuota, array $descripcionesSolicitadas = [], ?string $descripcionCuota = null): array
+    {
+        $contrato = $cuota->contrato;
+        $fechaPeriodo = Carbon::parse($cuota->fecha_vencimiento)->locale('es');
+        $nombreMes = mb_strtoupper($fechaPeriodo->translatedFormat('F'), 'UTF-8');
+        $anio = $fechaPeriodo->format('Y');
+        $periodo = "{$nombreMes} {$anio}";
+        $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
+        $solicitados = collect($descripcionesSolicitadas)
+            ->keyBy(fn (array $detalle) => (int) ($detalle['contrato_producto_modulo_id'] ?? 0));
+
+        $detalles = $contrato->contratoProductoModulos
+            ->filter(fn ($item) => (float) $item->precio > 0)
+            ->map(function ($item) use ($solicitados, $periodo, $periodicidad, $nombreMes, $anio) {
+                $nombreModulo = $item->modulo?->nombre ?: $item->producto?->nombre ?: 'MÓDULO ' . $item->modulo_id;
+                $moduloActual = $item->producto?->modulos?->first(
+                    fn ($modulo) => mb_strtolower(trim($modulo->nombre)) === mb_strtolower(trim((string) $item->modulo?->nombre))
+                );
+                $descripcionPorDefecto = sprintf(
+                    'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
+                    $periodicidad,
+                    mb_strtoupper($periodo, 'UTF-8'),
+                    mb_strtoupper($nombreModulo, 'UTF-8')
+                );
+                $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
+                    ?: trim((string) ($moduloActual?->descripcion_comprobante ?? ''))
+                    ?: $descripcionPorDefecto;
+                $detalleSolicitado = $solicitados->get((int) $item->id, []);
+                $descripcion = trim((string) ($detalleSolicitado['descripcion'] ?? '')) ?: $plantilla;
+
+                return [
+                    'producto_id' => $item->producto_id,
+                    'modulo_id' => $item->modulo_id,
+                    'descripcion' => str_ireplace(['{MES}', '{AÑO}', '{ANIO}'], [$nombreMes, $anio, $anio], $descripcion),
+                    'cantidad' => 1,
+                    'precio_unitario' => (float) $item->precio,
+                    'tipo_igv' => '10',
+                    'unidad' => 'NIU',
+                ];
+            })
+            ->values()
+            ->all();
+
+        $totalModulos = round(array_sum(array_column($detalles, 'precio_unitario')), 2);
+        $montoCuota = round((float) $cuota->monto, 2);
+        if (!$detalles || abs($totalModulos - $montoCuota) > 0.01) {
+            $descripcionCuota = trim((string) $descripcionCuota) ?: sprintf(
+                'Cuota del contrato %s - vencimiento %s',
+                $contrato->numero,
+                optional($cuota->fecha_vencimiento)->format('d/m/Y')
+            );
+            return [[
+                'descripcion' => $descripcionCuota,
+                'cantidad' => 1,
+                'precio_unitario' => $montoCuota,
+                'tipo_igv' => '10',
+                'unidad' => 'NIU',
+            ]];
+        }
+
+        return $detalles;
     }
 
     public function generarFactura(Request $request, Cuota $cuota, ComprobanteService $service)
@@ -559,63 +587,11 @@ class CuotaController extends Controller
                 $serie = strtoupper($request->input('serie') ?: 'F010');
                 $fechaEmision = $request->get('fecha_emision') ?: null;
 
-                $descripcionesSolicitadas = collect($request->input('detalles', []))
-                    ->keyBy(fn (array $detalle) => (int) ($detalle['contrato_producto_modulo_id'] ?? 0));
-                $fechaPeriodo = Carbon::parse($cuotaBloqueada->fecha_vencimiento)->locale('es');
-                $nombreMes = mb_strtoupper($fechaPeriodo->translatedFormat('F'), 'UTF-8');
-                $anio = $fechaPeriodo->format('Y');
-                $periodo = $nombreMes . ' ' . $anio;
-                $periodicidad = $contrato->periodicidad_cuota === 'anual' ? 'ANUAL' : 'MENSUAL';
-
-                $detallesFactura = $contrato->contratoProductoModulos
-                    ->filter(fn ($item) => (float) $item->precio > 0)
-                    ->map(function ($item) use ($descripcionesSolicitadas, $periodo, $periodicidad, $nombreMes, $anio) {
-                        $nombreModulo = $item->modulo?->nombre
-                            ?: $item->producto?->nombre
-                            ?: 'MÓDULO ' . $item->modulo_id;
-                        $moduloActual = $item->producto?->modulos?->first(
-                            fn ($modulo) => mb_strtolower(trim($modulo->nombre)) === mb_strtolower(trim((string) $item->modulo?->nombre))
-                        );
-                        $descripcionPorDefecto = sprintf(
-                            'CUOTA %s DE %s POR USO DE MÓDULO DE %s',
-                            $periodicidad,
-                            mb_strtoupper($periodo, 'UTF-8'),
-                            mb_strtoupper($nombreModulo, 'UTF-8')
-                        );
-                        $plantilla = trim((string) ($item->modulo?->descripcion_comprobante ?? ''))
-                            ?: trim((string) ($moduloActual?->descripcion_comprobante ?? ''))
-                            ?: $descripcionPorDefecto;
-                        $detalleSolicitado = $descripcionesSolicitadas->get((int) $item->id, []);
-                        $descripcion = trim((string) ($detalleSolicitado['descripcion'] ?? ''))
-                            ?: $plantilla;
-                        $descripcion = str_ireplace(
-                            ['{MES}', '{AÑO}', '{ANIO}'],
-                            [$nombreMes, $anio, $anio],
-                            $descripcion
-                        );
-
-                        return [
-                            'producto_id' => $item->producto_id,
-                            'modulo_id' => $item->modulo_id,
-                            'descripcion' => $descripcion,
-                            'cantidad' => 1,
-                            'precio_unitario' => (float) $item->precio,
-                            'tipo_igv' => '10',
-                            'unidad' => 'NIU',
-                        ];
-                    })
-                    ->values()
-                    ->all();
-
-                if (empty($detallesFactura)) {
-                    $detallesFactura = [[
-                        'descripcion' => $descripcion,
-                        'cantidad' => 1,
-                        'precio_unitario' => (float) $cuotaBloqueada->monto,
-                        'tipo_igv' => '10',
-                        'unidad' => 'NIU',
-                    ]];
-                }
+                $detallesFactura = $this->detallesFacturaCuota(
+                    $cuotaBloqueada,
+                    $request->input('detalles', []),
+                    $descripcion
+                );
 
                 $comprobante = $service->crear([
                     'cliente_id' => $contrato->cliente_id,
