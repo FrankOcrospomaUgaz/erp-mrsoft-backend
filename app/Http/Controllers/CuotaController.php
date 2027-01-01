@@ -511,7 +511,7 @@ class CuotaController extends Controller
 
         $totalModulos = round(array_sum(array_column($detalles, 'precio_unitario')), 2);
         $montoCuota = round((float) $cuota->monto, 2);
-        if (!$detalles || abs($totalModulos - $montoCuota) > 0.01) {
+        if (!$detalles) {
             $descripcionCuota = trim((string) $descripcionCuota) ?: sprintf(
                 'Cuota del contrato %s - vencimiento %s',
                 $contrato->numero,
@@ -524,6 +524,20 @@ class CuotaController extends Controller
                 'tipo_igv' => '10',
                 'unidad' => 'NIU',
             ]];
+        }
+
+        // Conserva los conceptos de los productos contratados, pero ajusta sus
+        // importes al monto vigente de la cuota (que puede haberse editado).
+        if ($totalModulos > 0 && abs($totalModulos - $montoCuota) > 0.01) {
+            $importeAsignado = 0.0;
+            $ultimoIndice = count($detalles) - 1;
+            foreach ($detalles as $indice => &$detalle) {
+                $detalle['precio_unitario'] = $indice === $ultimoIndice
+                    ? round($montoCuota - $importeAsignado, 2)
+                    : round($montoCuota * (float) $detalle['precio_unitario'] / $totalModulos, 2);
+                $importeAsignado += $detalle['precio_unitario'];
+            }
+            unset($detalle);
         }
 
         return $detalles;
