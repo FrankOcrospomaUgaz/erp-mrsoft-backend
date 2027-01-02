@@ -396,7 +396,9 @@ class CuotaController extends Controller
 
         $validated = $request->validate([
             'serie' => ['nullable', 'string', 'size:4', 'regex:/^F\d{3}$/i'],
+            'fecha_emision' => ['nullable', 'date_format:Y-m-d'],
         ]);
+        $fechaEmision = $this->validarFechaEmision($validated['fecha_emision'] ?? null);
         $cuota->load([
             'contrato.cliente.contactos_clientes',
             'contrato.cliente.parent_cliente.contactos_clientes',
@@ -448,7 +450,7 @@ class CuotaController extends Controller
             'correlativo' => $correlativo,
             'moneda' => 'PEN',
             'forma_pago' => 'C',
-            'fecha_emision' => now(config('facturacion.timezone', 'America/Lima'))->toDateString(),
+            'fecha_emision' => $fechaEmision,
             'hora_emision' => now(config('facturacion.timezone', 'America/Lima'))->format('H:i:s'),
             'subtotal' => round(array_sum(array_map(fn ($linea) => (float) $linea->subtotal, $lineas)), 2),
             'igv' => round(array_sum(array_map(fn ($linea) => (float) $linea->igv, $lineas)), 2),
@@ -543,6 +545,23 @@ class CuotaController extends Controller
         return $detalles;
     }
 
+    private function validarFechaEmision(?string $fecha): string
+    {
+        $zonaHoraria = config('facturacion.timezone', 'America/Lima');
+        $hoy = now($zonaHoraria)->startOfDay();
+        $fechaSeleccionada = $fecha
+            ? Carbon::createFromFormat('Y-m-d', $fecha, $zonaHoraria)->startOfDay()
+            : $hoy->copy();
+
+        if ($fechaSeleccionada->lt($hoy->copy()->subDays(2)) || $fechaSeleccionada->gt($hoy)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'fecha_emision' => 'La fecha de emisión debe ser hoy o estar dentro de los 2 días anteriores.',
+            ]);
+        }
+
+        return $fechaSeleccionada->toDateString();
+    }
+
     public function generarFactura(Request $request, Cuota $cuota, ComprobanteService $service)
     {
         if ($request->user()?->cliente_id) {
@@ -566,6 +585,7 @@ class CuotaController extends Controller
         $request->validate([
             'descripcion' => ['nullable', 'string', 'max:255'],
             'serie' => ['nullable', 'string', 'size:4', 'regex:/^F\d{3}$/i'],
+            'fecha_emision' => ['nullable', 'date_format:Y-m-d'],
             'detalles' => ['nullable', 'array'],
             'detalles.*.contrato_producto_modulo_id' => ['required', 'integer'],
             'detalles.*.descripcion' => ['nullable', 'string', 'max:250'],
@@ -599,7 +619,7 @@ class CuotaController extends Controller
                 $descripcion = trim((string) $request->input('descripcion', '')) ?: $descripcionPredeterminada;
 
                 $serie = strtoupper($request->input('serie') ?: 'F010');
-                $fechaEmision = $request->get('fecha_emision') ?: null;
+                $fechaEmision = $this->validarFechaEmision($request->input('fecha_emision'));
 
                 $detallesFactura = $this->detallesFacturaCuota(
                     $cuotaBloqueada,
